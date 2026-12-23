@@ -1,7 +1,11 @@
 /**
  * store.js — localStorage 统一读写封装 / 登录态 / 积分钱包
  * 暴露单个全局：window.CampusStore
- * 所有键名集中在本文件顶部的 KEYS，避免各处硬编码导致不一致。
+ *
+ * 双模式：
+ *   · 离线（默认，file:// 直接打开时）—— 所有数据读写 localStorage，保持离线版原样
+ *   · 在线（检测到后端 /api/health 时）—— 登录、发布、状态操作走真实接口（CampusAPI），
+ *     本地只作为缓存；每次页面加载从 /api/items 与 /api/users/me 拉取最新数据。
  */
 (function (global) {
   'use strict';
@@ -24,12 +28,32 @@
     id: 'u-lijie',
     username: '李婕',
     studentId: '20260001',
-    password: '20260001', // 默认密码即学号
+    password: '20260001',
     points: 1280,
     credit: 4.9,
     joined: '2024-09-01',
     tasksDone: 12
   };
+
+  var RELOAD_KEY = 'campusHub.syncReload.v1';
+
+  /* ===================================================================== */
+  /* 基础读写                                                              */
+  /* ===================================================================== */
+
+  function api() { return global.CampusAPI || null; }
+
+  function isOnline() {
+    var a = api();
+    return !!(a && a.isOnline && a.isOnline());
+  }
+
+  /** 等待后端探测完成，返回是否在线 */
+  function ensureReady() {
+    var a = api();
+    if (!a) return Promise.resolve(false);
+    return a.detect();
+  }
 
   /** 安全的读取：隐私模式 / 配额异常时返回 fallback，不抛错 */
   function read(key, fallback) {
@@ -107,6 +131,8 @@
     if (read(KEYS.feedback, null) === null) write(KEYS.feedback, []);
     if (read(KEYS.messages, null) === null) write(KEYS.messages, []);
     if (read(KEYS.theme, null) === null) write(KEYS.theme, 'light');
+
+    if (isOnline()) global.setTimeout(function () { syncFromServer(); }, 350);
   }
 
   /** type: lost | errand | idle → 对应 localStorage 键（errand 的键名为复数） */
@@ -143,7 +169,33 @@
       }
     });
     if (changed) saveList(type, list);
+    if (changed && isOnline()) {
+      // 在线时把内容类字段同步到服务端（状态变更请调用 action()）
+      var clean = {};
+      ['title', 'desc', 'category', 'place', 'image', 'tags', 'reward', 'price', 'question', 'answer', 'kind'].forEach(function (k) {
+        if (patch[k] !== undefined) clean[k] = patch[k];
+      });
+      if (Object.keys(clean).length) {
+        api().patch('/api/items/' + encodeURIComponent(id), clean).then(function (res) {
+          if (!res.ok && res.status !== 0 && global.CampusUI && global.CampusUI.toast) {
+            global.CampusUI.toast(res.message || '同步失败', 'error');
+          }
+        });
+      }
+    }
     return changed;
+  }
+
+  /** 用服务端返回的条目覆盖本地缓存（按 type 归入对应列表） */
+  function applyServerItem(item) {
+    if (!item || !item.type) return;
+    var list = getList(item.type);
+    var idx = -1;
+    for (var i = 0; i < list.length; i += 1) {
+      if (String(list[i].id) === String(item.id)) { idx = i; break; }
+    }
+    if (idx === -1) list.unshift(item); else list[idx] = item;
+    saveList(item.type, list);
   }
 
   function addItem(type, item) {
@@ -151,10 +203,142 @@
     var record = Object.assign({ id: uid(type.slice(0, 1).toUpperCase()), createdAt: new Date().toISOString() }, item);
     list.unshift(record);
     saveList(type, list);
+    if (isOnline()) {
+      var payload = Object.assign({}, record, { type: type });
+      api().post('/api/items', payload).then(function (res) {
+        if (res.ok && res.data && res.data.item) {
+          applyServerItem(res.data.item);
+        } else if (res.status !== 0) {
+          var rollback = getList(type).filter(function (x) { return String(x.id) !== String(record.id); });
+          saveList(type, rollback);
+          if (global.CampusUI && global.CampusUI.toast) global.CampusUI.toast(res.message || '发布失败', 'error');
+        }
+      });
+    }
     return record;
   }
 
-  /* ------------------------------ 用户与登录 ------------------------------ */
+  /**
+   * 发布条目（在线时等待服务端结果，避免跳转后丢数据）
+   * @returns Promise<{ok:boolean, item?:object, message?:string}>
+   */
+  function publish(type, payload) {
+    return ensureReady().then(function (online) {
+      if (!online) {
+        // 离线演示同样遵守定价规则：失物悬赏 / 跑腿酬劳发布时预扣托管
+        var copy = Object.assign({}, payload);
+        if (type !== 'idle') {
+          var reward = Math.max(0, parseInt(copy.reward, 10) || 0);
+          if (reward > 0) {
+            if (!spendPoints(reward, '发布托管 · ' + (copy.title || '条目'), 'escrow')) {
+              var me = currentUser();
+              return { ok: false, message: '积分不足：发布需托管 ' + reward + ' 积分，当前余额 ' + ((me && me.points) || 0) + '，请先接单赚取积分或降低金额' };
+            }
+          }
+          copy.escrow = reward;
+        }
+        return { ok: true, item: addItem(type, copy) };
+      }
+      var body = Object.assign({}, payload, { type: type });
+      delete body.status;
+      return api().post('/api/items', body).then(function (res) {
+        if (!res.ok) return { ok: false, message: res.message || '发布失败，请稍后重试' };
+        applyServerItem(res.data.item);
+        return { ok: true, item: res.data.item };
+      });
+    });
+  }
+
+  /**
+   * 状态机动作（在线时调用后端 /actions，成功后把最新条目与积分写回本地缓存）
+   * 离线模式返回 { ok:false, offline:true }，由调用方继续走原有本地逻辑。
+   */
+  function action(type, id, act, payload) {
+    if (!isOnline()) return Promise.resolve({ ok: false, offline: true });
+    var body = Object.assign({ action: act }, payload || {});
+    return api().post('/api/items/' + encodeURIComponent(id) + '/actions', body).then(function (res) {
+      if (res.ok && res.data) {
+        if (res.data.item) applyServerItem(res.data.item);
+        if (typeof res.data.points === 'number') {
+          var u = currentUser();
+          if (u) { u.points = res.data.points; write(KEYS.session, u); }
+        }
+      }
+      return res;
+    });
+  }
+
+  /* ===================================================================== */
+  /* 在线同步                                                              */
+  /* ===================================================================== */
+
+  function signature() {
+    var parts = [];
+    ['lost', 'errand', 'idle'].forEach(function (t) {
+      parts.push(getList(t).map(function (x) {
+        return x.id + ':' + x.status + ':' + (x.updatedAt || x.createdAt || '');
+      }).join(','));
+    });
+    var u = currentUser();
+    parts.push(u ? (u.id + ':' + u.username + ':' + u.points + ':' + (u.role || '')) : 'guest');
+    parts.push('L' + ledger().length + 'F' + favorites().length);
+    return parts.join('|');
+  }
+
+  function reloadOnce() {
+    try {
+      var last = parseInt(global.sessionStorage.getItem(RELOAD_KEY), 10) || 0;
+      if (Date.now() - last < 8000) return;
+      global.sessionStorage.setItem(RELOAD_KEY, String(Date.now()));
+    } catch (e) { /* 隐私模式：仍然刷新 */ }
+    global.location.reload();
+  }
+
+  /**
+   * 从后端拉取最新数据写入本地缓存；若本地显示的数据与后端不一致则刷新页面一次
+   * @returns Promise<boolean>
+   */
+  function syncFromServer() {
+    if (!isOnline()) return Promise.resolve(false);
+    var before = signature();
+    var jobs = [api().get('/api/items?limit=200').then(function (res) {
+      if (!res.ok || !res.data || !res.data.items) return;
+      var groups = { lost: [], errand: [], idle: [] };
+      res.data.items.forEach(function (it) {
+        if (groups[it.type]) groups[it.type].push(it);
+      });
+      write(KEYS.lost, groups.lost);
+      write(KEYS.errands, groups.errand);
+      write(KEYS.idle, groups.idle);
+    })];
+
+    if (api().getToken()) {
+      jobs.push(api().get('/api/users/me').then(function (res) {
+        if (res.ok && res.data && res.data.user) {
+          write(KEYS.session, res.data.user);
+          write(KEYS.ledger, res.data.ledger || []);
+          write(KEYS.favorites, (res.data.favorites || []).map(function (f) { return f.id; }));
+          write(KEYS.messages, res.data.messages || []);
+        } else if (res.status === 401 || res.status === 403) {
+          write(KEYS.session, null);
+          api().setToken('');
+        }
+      }));
+    } else if (currentUser()) {
+      // 在线模式下没有令牌却存在本地会话：以服务器账号为准，需要重新登录
+      write(KEYS.session, null);
+    }
+
+    return Promise.all(jobs).then(function () {
+      if (before !== signature()) reloadOnce();
+      return true;
+    }).catch(function () { return false; });
+  }
+
+  /* ===================================================================== */
+  /* 用户与登录                                                            */
+  /* ===================================================================== */
+
   function users() { return read(KEYS.users, []); }
 
   function saveUsers(list) { write(KEYS.users, list); }
@@ -165,20 +349,38 @@
     return users().filter(function (u) { return u.id === id; })[0] || null;
   }
 
-  function login(username, password) {
+  function loginLocal(username, password) {
     var name = String(username || '').trim();
     var list = users();
     var matched = list.filter(function (u) {
       return (u.username === name || u.studentId === name) && u.password === String(password || '').trim();
     })[0];
     if (!matched) return { ok: false, message: '姓名 / 学号或密码不正确，请重试' };
-    // 每次登录从用户表读取最新积分，避免会话快照过期
     var fresh = userById(matched.id) || matched;
     write(KEYS.session, fresh);
     return { ok: true, user: fresh };
   }
 
-  function register(payload) {
+  /** 登录：始终返回 Promise；在线走 /api/auth/login，离线走本地校验 */
+  function login(username, password) {
+    return ensureReady().then(function (online) {
+      if (!online) return loginLocal(username, password);
+      return api().post('/api/auth/login', {
+        username: String(username || '').trim(),
+        password: String(password || '').trim()
+      }).then(function (res) {
+        if (!res.ok) {
+          if (res.status === 0) return loginLocal(username, password);
+          return { ok: false, message: res.message || '登录失败' };
+        }
+        api().setToken(res.data.token);
+        write(KEYS.session, res.data.user);
+        return { ok: true, user: res.data.user, role: res.data.user.role };
+      });
+    });
+  }
+
+  function registerLocal(payload) {
     var name = String(payload.username || '').trim();
     var sid = String(payload.studentId || '').trim();
     if (!name || !sid) return { ok: false, message: '请填写姓名与学号' };
@@ -186,19 +388,52 @@
     if (list.some(function (u) { return u.username === name || u.studentId === sid; })) {
       return { ok: false, message: '该姓名或学号已注册，请直接登录' };
     }
+    var bonus = (global.CampusData && global.CampusData.pricing && global.CampusData.pricing.SIGNUP_BONUS) || 70;
     var created = {
       id: uid('u'), username: name, studentId: sid, password: sid,
-      points: 200, credit: 5.0, joined: new Date().toISOString().slice(0, 10), tasksDone: 0
+      points: bonus, credit: 5.0, joined: new Date().toISOString().slice(0, 10), tasksDone: 0
     };
     list.push(created);
     saveUsers(list);
     write(KEYS.session, created);
-    addPoints(200, '新同学报到礼', 'bonus');
+    addPoints(bonus, '新同学报到礼', 'bonus');
     return { ok: true, user: created };
   }
 
+  /** 注册：始终返回 Promise；在线走 /api/auth/register */
+  function register(payload) {
+    return ensureReady().then(function (online) {
+      if (!online) return registerLocal(payload);
+      return api().post('/api/auth/register', {
+        username: String(payload.username || '').trim(),
+        studentId: String(payload.studentId || '').trim()
+      }).then(function (res) {
+        if (!res.ok) {
+          if (res.status === 0) return registerLocal(payload);
+          return { ok: false, message: res.message || '注册失败' };
+        }
+        api().setToken(res.data.token);
+        write(KEYS.session, res.data.user);
+        return { ok: true, user: res.data.user, role: res.data.user.role };
+      });
+    });
+  }
+
   function logout() {
+    if (isOnline() && api().getToken()) api().post('/api/auth/logout');
+    if (api()) api().setToken('');
     write(KEYS.session, null);
+  }
+
+  function isAdmin() {
+    var u = currentUser();
+    return !!(u && (u.role === 'admin' || u.role === 'superadmin'));
+  }
+
+  function roleLabel() {
+    var u = currentUser();
+    if (!u || !u.role) return '';
+    return { user: '普通用户', admin: '管理员', superadmin: '超级管理员' }[u.role] || '';
   }
 
   /** 未登录拦截：提示并跳转登录页，redirect 带回当前页 */
@@ -213,7 +448,10 @@
     return false;
   }
 
-  /* ------------------------------ 积分钱包 ------------------------------ */
+  /* ===================================================================== */
+  /* 积分钱包（离线引擎；在线时由服务端结算并同步）                          */
+  /* ===================================================================== */
+
   function ledger() { return read(KEYS.ledger, []); }
 
   function addPoints(delta, title, type) {
@@ -267,9 +505,13 @@
     return true;
   }
 
-  /* ------------------------------ 收藏与互动 ------------------------------ */
+  /* ===================================================================== */
+  /* 收藏与互动                                                            */
+  /* ===================================================================== */
+
   function favorites() { return read(KEYS.favorites, []); }
   function isFavorite(id) { return favorites().indexOf(String(id)) !== -1; }
+
   function toggleFavorite(id) {
     var list = favorites();
     var key = String(id);
@@ -277,6 +519,21 @@
     if (pos === -1) list.push(key); else list.splice(pos, 1);
     write(KEYS.favorites, list);
     return pos === -1;
+  }
+
+  /** 在线/离线通用的收藏设置，返回 Promise<{ok, favorited}> */
+  function setFavorite(id, on) {
+    return ensureReady().then(function (online) {
+      var key = String(id);
+      if (!online) return { ok: true, favorited: toggleFavorite(key) };
+      var currently = isFavorite(key);
+      if (currently === on) return { ok: true, favorited: on };
+      return api().post('/api/users/me/favorites/' + encodeURIComponent(key)).then(function (res) {
+        if (!res.ok) return { ok: false, favorited: currently, message: res.message };
+        toggleFavorite(key);
+        return { ok: true, favorited: on };
+      });
+    });
   }
 
   function feedback() { return read(KEYS.feedback, []); }
@@ -288,6 +545,20 @@
     return row;
   }
 
+  /** 提交反馈：在线走 /api/feedback，离线写本地 */
+  function submitFeedback(payload) {
+    return ensureReady().then(function (online) {
+      if (!online) {
+        var row = addFeedback(payload);
+        return { ok: true, feedback: row };
+      }
+      return api().post('/api/feedback', payload).then(function (res) {
+        if (res.ok) addFeedback(payload);
+        return res;
+      });
+    });
+  }
+
   function messages() { return read(KEYS.messages, []); }
   function addMessage(payload) {
     var list = messages();
@@ -297,11 +568,25 @@
     return row;
   }
 
-  /* ------------------------------ 主题 ------------------------------ */
+  /** 给发布者留言：在线走 /api/items/:id/messages，离线写本地 */
+  function leaveMessage(item, text) {
+    return ensureReady().then(function (online) {
+      var payload = { itemId: item.id, itemTitle: item.title, from: (currentUser() || {}).username || '同学', text: text };
+      if (!online) { addMessage(payload); return { ok: true }; }
+      return api().post('/api/items/' + encodeURIComponent(item.id) + '/messages', { text: text }).then(function (res) {
+        if (res.ok) addMessage(payload);
+        return res;
+      });
+    });
+  }
+
+  /* ===================================================================== */
+  /* 主题与统计                                                            */
+  /* ===================================================================== */
+
   function getTheme() { return read(KEYS.theme, 'light') === 'dark' ? 'dark' : 'light'; }
   function setTheme(theme) { write(KEYS.theme, theme === 'dark' ? 'dark' : 'light'); }
 
-  /* ------------------------------ 统计 ------------------------------ */
   function stats() {
     var lost = getList('lost');
     var errands = getList('errand');
@@ -338,17 +623,29 @@
     return out;
   }
 
+  /* 后端探测完成后自动同步一次（api.js 会派发 campusapi:ready） */
+  if (global.addEventListener) {
+    global.addEventListener('campusapi:ready', function (e) {
+      if (e.detail && e.detail.online) {
+        global.setTimeout(function () { syncFromServer(); }, 400);
+      }
+    });
+  }
+
   global.CampusStore = {
     KEYS: KEYS, init: init,
     getList: getList, saveList: saveList, getItem: getItem,
-    updateItem: updateItem, addItem: addItem,
+    updateItem: updateItem, addItem: addItem, publish: publish, action: action,
+    applyServerItem: applyServerItem,
     currentUser: currentUser, login: login, register: register, logout: logout,
     requireAuth: requireAuth, users: users, userById: userById,
+    isAdmin: isAdmin, roleLabel: roleLabel,
     ledger: ledger, addPoints: addPoints, spendPoints: spendPoints, creditUser: creditUser,
-    favorites: favorites, isFavorite: isFavorite, toggleFavorite: toggleFavorite,
-    feedback: feedback, addFeedback: addFeedback,
-    messages: messages, addMessage: addMessage,
+    favorites: favorites, isFavorite: isFavorite, toggleFavorite: toggleFavorite, setFavorite: setFavorite,
+    feedback: feedback, addFeedback: addFeedback, submitFeedback: submitFeedback,
+    messages: messages, addMessage: addMessage, leaveMessage: leaveMessage,
     getTheme: getTheme, setTheme: setTheme,
-    stats: stats, search: search, uid: uid
+    stats: stats, search: search, uid: uid,
+    isOnline: isOnline, syncFromServer: syncFromServer
   };
 })(window);

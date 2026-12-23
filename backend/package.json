@@ -1,0 +1,21 @@
+{
+  "name": "campus-hub-backend",
+  "version": "1.0.0",
+  "private": true,
+  "description": "校园生活志后端服务：Express + SQLite + JWT + RBAC 权限（用户 / 管理员 / 超级管理员）",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node --no-warnings src/server.js",
+    "dev": "node --no-warnings --watch src/server.js",
+    "seed": "node --no-warnings src/seed.js",
+    "test": "node --no-warnings test/api.test.js"
+  },
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "dependencies": {
+    "bcryptjs": "^2.4.3",
+    "express": "^4.21.2",
+    "jsonwebtoken": "^9.0.2"
+  }
+}

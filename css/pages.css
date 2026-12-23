@@ -347,6 +347,8 @@
 .aside-countdown.is-urgent { color: var(--warn); }
 .aside-note { font-size: .74rem; color: var(--muted); line-height: 1.7; }
 .aside-note b { color: var(--accent); }
+.field-note { grid-column: 1 / -1; margin: -0.35rem 0 0; font-size: .74rem; color: var(--muted); line-height: 1.7; }
+.field-note b { color: var(--accent); }
 .aside-actions { margin-top: 1.4rem; }
 .related-section { margin-top: clamp(3rem, 7vw, 6rem); }
 .related-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2rem; }
@@ -735,4 +737,36 @@
 @media (max-width: 520px) {
   .gallery-card { flex-basis: clamp(188px, 62vw, 232px); }
   .gallery-info strong { font-size: 1rem; }
+}
+
+/* ============================== 在线模式：角色徽标 ============================== */
+.role-chip {
+  display: inline-block;
+  margin: 0 0 .45rem;
+  padding: .22rem .72rem;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  border: 1px solid var(--line);
+  font-size: .72rem;
+  font-weight: 600;
+  letter-spacing: .08em;
+}
+.role-chip[hidden] { display: none; }
+
+/* ============================== 在线模式指示 ============================== */
+.mode-chip {
+  position: fixed;
+  right: 18px;
+  bottom: 18px;
+  z-index: 45;
+  padding: .4rem .85rem;
+  border-radius: 999px;
+  background: var(--indigo);
+  color: var(--cream);
+  font-size: .72rem;
+  letter-spacing: .04em;
+  box-shadow: var(--shadow);
+  opacity: .9;
+  pointer-events: none;
 }

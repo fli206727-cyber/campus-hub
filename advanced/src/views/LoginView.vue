@@ -46,7 +46,7 @@ function submitRegister() {
   if (Object.keys(errors).length) return
   const res = userStore.register({ username: registerForm.username, studentId: registerForm.studentId })
   if (!res.ok) { ui.toast(res.message, 'error'); return }
-  ui.toast('注册成功，赠送 200 积分')
+  ui.toast('注册成功，赠送 70 积分')
   router.push(redirect.value)
 }
 </script>
@@ -75,14 +75,14 @@ function submitRegister() {
         <label class="field" :class="{ 'has-error': errors.username }"><span>姓名 / 学号</span><input v-model="loginForm.username" autocomplete="username" placeholder="例如：李婕"><small class="field-error">{{ errors.username }}</small></label>
         <label class="field" :class="{ 'has-error': errors.password }"><span>密码</span><input v-model="loginForm.password" type="password" autocomplete="current-password" placeholder="默认密码即学号"><small class="field-error">{{ errors.password }}</small></label>
         <button type="submit" class="btn btn--primary">登录校园生活志</button>
-        <p class="auth-form-note">还没有账号？<button type="button" class="text-link" style="border:0;background:transparent" @click="switchTab('register')">注册一个新账号</button>，立得 200 积分。</p>
+        <p class="auth-form-note">还没有账号？<button type="button" class="text-link" style="border:0;background:transparent" @click="switchTab('register')">注册一个新账号</button>，立得 70 积分。</p>
       </form>
 
       <form v-else class="auth-form" novalidate @submit.prevent="submitRegister">
         <label class="field" :class="{ 'has-error': errors.username }"><span>姓名</span><input v-model="registerForm.username" placeholder="你的真实姓名"><small class="field-error">{{ errors.username }}</small></label>
         <label class="field" :class="{ 'has-error': errors.studentId }"><span>学号</span><input v-model="registerForm.studentId" inputmode="numeric" placeholder="6–12 位数字"><small class="field-error">{{ errors.studentId }}</small></label>
         <label class="field" :class="{ 'has-error': errors.confirmId }"><span>确认学号</span><input v-model="registerForm.confirmId" inputmode="numeric" placeholder="再输入一次学号"><small class="field-error">{{ errors.confirmId }}</small></label>
-        <button type="submit" class="btn btn--primary">注册并领取 200 积分</button>
+        <button type="submit" class="btn btn--primary">注册并领取 70 积分</button>
         <p class="auth-form-note">注册后密码默认为学号，可在演示环境直接使用。</p>
       </form>
     </section>

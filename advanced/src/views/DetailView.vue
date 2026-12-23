@@ -24,7 +24,7 @@ const listTo = computed(() => ({ name: type.value === 'errand' ? 'errand' : type
 const label = computed(() => !item.value ? '' : type.value === 'lost' ? `${item.value.kind} · ${item.value.category}` : item.value.category)
 const left = computed(() => timeLeft(item.value?.deadline, ui.now))
 const isFav = computed(() => dataStore.isFavorite(id.value))
-const deductPoints = computed(() => Math.round((item.value?.price || 0) * (item.value?.deduct || 0)))
+const deductPoints = computed(() => Math.round((item.value?.price || 0) * (item.value?.deduct || 0) * 10))
 const related = computed(() => item.value
   ? dataStore.getList(type.value).filter((x) => x.id !== item.value.id).slice(0, 3)
   : [])
@@ -179,17 +179,23 @@ function buyIdle() {
   }
   if (it.status !== '在售') { ui.toast('这件物品已经不能购买了', 'warn'); return }
   const usePoints = deductPoints.value
+  const yuan = usePoints / 10
+  const cashLeft = Math.max(0, Math.round((it.price - yuan) * 100) / 100)
+  if (userStore.session.points < usePoints) {
+    ui.toast(`积分不足：本次抵扣需 ${usePoints} 积分，当前 ${userStore.session.points}`, 'warn')
+    return
+  }
   ui.confirm({
     title: '确认带回这件旧物',
-    message: `将使用 ${usePoints} 积分抵扣 ¥${usePoints}，剩余 ¥${Math.max(0, it.price - usePoints)} 线下结清。当前积分 ${userStore.session.points}。`,
+    message: `将使用 ${usePoints} 积分抵扣 ¥${yuan}（抵扣积分同额转给卖家），剩余 ¥${cashLeft} 线下结清。当前积分 ${userStore.session.points}。`,
     confirmText: '确认购买',
     onConfirm: () => {
       if (!walletStore.spendPoints(usePoints, `闲置抵扣 · ${it.title}`, 'idle')) {
         ui.toast('积分不足，去做几单跑腿赚积分吧', 'warn')
         return false
       }
-      dataStore.updateItem('idle', it.id, { status: '已售', buyer: userStore.session.username, buyerId: userStore.session.id })
-      walletStore.creditUser(it.ownerId, it.price, `旧物售出 · ${it.title}`)
+      dataStore.updateItem('idle', it.id, { status: '已售', buyer: userStore.session.username, buyerId: userStore.session.id, pointsUsed: usePoints, cashDue: cashLeft })
+      walletStore.creditUser(it.ownerId, usePoints, `旧物售出 · ${it.title}`)
       ui.toast('交易达成，旧物有了新的故事')
     }
   })
@@ -277,7 +283,7 @@ function toggleShelf() {
           <div v-if="type === 'errand'" class="aside-countdown countdown" :class="{ 'is-urgent': left.urgent, 'is-expired': left.expired }">
             <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>{{ left.text }}
           </div>
-          <p v-if="type === 'idle'" class="aside-note">可用 <b>{{ deductPoints }}</b> 积分抵扣 ¥{{ deductPoints }}。</p>
+          <p v-if="type === 'idle'" class="aside-note">可用 <b>{{ deductPoints }}</b> 积分抵扣 ¥{{ deductPoints / 10 }}。</p>
           <div class="aside-actions">
             <template v-if="type === 'lost'">
               <button v-if="item.status === '待认领'" type="button" class="btn btn--primary btn--full" @click="doAction('claim')">我要认领</button>

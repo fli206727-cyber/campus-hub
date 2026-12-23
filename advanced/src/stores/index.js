@@ -120,14 +120,14 @@ const SEED_IDLE = [
   { id: 'I05', title: '手账本与复古贴纸一整套', desc: '一本未用完的空白手账本，配 4 张复古植物贴纸和两支彩色针管笔，适合记录校园四季。', category: '教材书籍', price: 25, image: IMG.notebook, tags: ['手账', '贴纸'], status: '在售', owner: '何清和', place: 'C5 宿舍', deduct: 0.5, credit: 5.0 },
   { id: 'I06', title: 'iPad 第九代 64G 含保护套', desc: '上课记笔记用的平板，屏幕无划痕，电池健康良好。带原装充电线和一只磨砂保护套，已退出本人账号。', category: '数码电子', price: 1180, image: IMG.laptop, tags: ['九成新', '含配件'], status: '在售', owner: '周叙白', place: 'C8 宿舍', deduct: 0.3, credit: 4.6 },
   { id: 'I07', title: '索尼 WH-1000XM4 耳机', desc: '自习和通勤都在用，降噪效果很好。耳罩有轻微使用痕迹，附收纳盒和音频线。因换了新耳机出掉。', category: '数码电子', price: 760, image: IMG.headphones, tags: ['降噪', '收纳盒'], status: '在售', owner: '许清越', place: '图书馆四楼自习室', deduct: 0.3, credit: 4.5 },
-  { id: 'I08', title: '机械键盘 87 键 白月光轴', desc: '自己组的第一把机械键盘，手感清脆。键帽换成奶白色，附一根编织数据线，适合喜欢安静码字的同学。', category: '数码电子', price: 210, image: IMG.desk, tags: ['自制', '奶白键帽'], status: '已下架', owner: '李婕', place: '四教小书吧', deduct: 0.4, credit: 4.9 },
+  { id: 'I08', title: '机械键盘 87 键 白月光轴', desc: '自己组的第一把机械键盘，手感清脆。键帽换成奶白色，附一根编织数据线，适合喜欢安静码字的同学。', category: '数码电子', price: 210, image: IMG.desk, tags: ['自制', '奶白键帽'], status: '已下架', owner: '李婕', place: '四教小书吧', deduct: 0.5, credit: 4.9 },
   { id: 'I09', title: '富士拍立得相机 + 相纸', desc: '班级活动拍合影用的拍立得，成片很有校园的味道。附一盒未拆封相纸，机身有小小磕碰不影响使用。', category: '数码电子', price: 340, image: IMG.camera, tags: ['拍立得', '含相纸'], status: '在售', owner: '周予安', place: '六教小书吧', deduct: 0.3, credit: 4.9 },
-  { id: 'I10', title: '智能手环与备用表带', desc: '计步和睡眠监测都正常，续航约 7 天。附三条不同颜色表带，换着搭配很有意思。', category: '数码电子', price: 95, image: IMG.watch, tags: ['三条表带', '续航好'], status: '在售', owner: '苏晚', place: '操场附近', deduct: 0.4, credit: 4.9 },
+  { id: 'I10', title: '智能手环与备用表带', desc: '计步和睡眠监测都正常，续航约 7 天。附三条不同颜色表带，换着搭配很有意思。', category: '数码电子', price: 95, image: IMG.watch, tags: ['三条表带', '续航好'], status: '在售', owner: '苏晚', place: '操场附近', deduct: 0.5, credit: 4.9 },
   { id: 'I11', title: '宿舍小台灯（暖光可调）', desc: '三档色温，灯臂可弯折，夹在床头很稳。因为换了一款更亮的灯，转给需要的同学。', category: '生活好物', price: 38, image: IMG.lamp, tags: ['暖光', '可夹式'], status: '在售', owner: '陈屿', place: 'C7 宿舍', deduct: 0.6, credit: 4.8 },
-  { id: 'I12', title: '二手自行车（含车锁）', desc: '上下课代步用，车况良好，刚换过内外胎。附一把 U 型锁。校道骑车很有秋天的感觉。', category: '生活好物', price: 260, image: IMG.bike, tags: ['含车锁', '已换胎'], status: '在售', owner: '何清和', place: '宿舍区车棚', deduct: 0.2, credit: 5.0 },
+  { id: 'I12', title: '二手自行车（含车锁）', desc: '上下课代步用，车况良好，刚换过内外胎。附一把 U 型锁。校道骑车很有秋天的感觉。', category: '生活好物', price: 260, image: IMG.bike, tags: ['含车锁', '已换胎'], status: '在售', owner: '何清和', place: '宿舍区车棚', deduct: 0.3, credit: 5.0 },
   { id: 'I13', title: '绿植龟背竹 + 陶瓷花盆', desc: '养了一年的龟背竹，叶片舒展很有精神。连同手工陶瓷盆一起出，适合放在宿舍窗台。', category: '生活好物', price: 45, image: IMG.plant, tags: ['绿植', '陶瓷盆'], status: '在售', owner: '李婕', place: 'C7 宿舍', deduct: 0.5, credit: 4.9 },
   { id: 'I14', title: '帆布双肩包（米白色）', desc: '容量很大，能装下 15 寸电脑和教材。肩带加宽不勒肩，背了一学期，干净无污渍。', category: '生活好物', price: 55, image: IMG.bag, tags: ['米白', '大容量'], status: '已售', owner: '林知夏', place: 'C3 宿舍', deduct: 0.5, credit: 4.7 },
-  { id: 'I15', title: '跑步鞋 42 码（穿了两次）', desc: '体育课买的跑鞋，尺码不合适。鞋底几乎无磨损，鞋盒还在。适合 42 码的同学。', category: '生活好物', price: 120, image: IMG.shoes, tags: ['42码', '近全新'], status: '在售', owner: '许清越', place: '操场看台', deduct: 0.4, credit: 4.5 }
+  { id: 'I15', title: '跑步鞋 42 码（穿了两次）', desc: '体育课买的跑鞋，尺码不合适。鞋底几乎无磨损，鞋盒还在。适合 42 码的同学。', category: '生活好物', price: 120, image: IMG.shoes, tags: ['42码', '近全新'], status: '在售', owner: '许清越', place: '操场看台', deduct: 0.5, credit: 4.5 }
 ]
 
 export const SEED = {
@@ -515,13 +515,13 @@ export const useUserStore = defineStore('user', () => {
     }
     const created = {
       id: uid('u'), username: name, studentId: sid, password: sid,
-      points: 200, credit: 5.0, joined: new Date().toISOString().slice(0, 10), tasksDone: 0
+      points: 70, credit: 5.0, joined: new Date().toISOString().slice(0, 10), tasksDone: 0
     }
     users.value.push(created)
     write(KEYS.users, users.value)
     session.value = { ...created }
     write(KEYS.session, session.value)
-    useWalletStore().addPoints(200, '新同学报到礼', 'bonus')
+    useWalletStore().addPoints(70, '新同学报到礼', 'bonus')
     return { ok: true, user: session.value }
   }
   function logout() {

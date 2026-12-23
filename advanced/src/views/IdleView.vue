@@ -135,7 +135,7 @@ function toggleFavorite(id) {
       <form class="form-grid" novalidate @submit.prevent>
         <label class="field field--wide" :class="{ 'has-error': errors.title }"><span>物品名称</span><input v-model="form.title" maxlength="40" placeholder="例如：《设计心理学》精装版"><small class="field-error">{{ errors.title }}</small></label>
         <label class="field"><span>分类</span><select v-model="form.category"><option v-for="c in SEED.categories.idle" :key="c">{{ c }}</option></select></label>
-        <label class="field"><span>价格（元）</span><input v-model.number="form.price" type="number" min="1" max="20000"></label>
+        <label class="field"><span>价格（元）</span><input v-model.number="form.price" type="number" min="1" max="5000"></label>
         <label class="field" :class="{ 'has-error': errors.place }"><span>所在位置</span><input v-model="form.place" list="campus-places" maxlength="30" placeholder="例如：C7 宿舍"><small class="field-error">{{ errors.place }}</small></label>
         <label class="field"><span>积分抵扣比例</span><select v-model.number="form.deduct"><option :value="0.3">30%</option><option :value="0.5">50%</option><option :value="0.6">60%</option></select></label>
         <label class="field field--wide" :class="{ 'has-error': errors.desc }"><span>描述</span><textarea v-model="form.desc" rows="4" placeholder="购入时间、使用痕迹、附赠的小东西…"></textarea><small class="field-error">{{ errors.desc }}</small></label>

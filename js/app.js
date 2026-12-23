@@ -13,6 +13,18 @@
 
   var timers = [];
   var PAGE_SIZE = 6;
+  var PRICING = Data.pricing || { POINTS_PER_YUAN: 10, DEDUCT_DEFAULT: 0.5, SIGNUP_BONUS: 70 };
+
+  /* ---------- 定价换算：1 元 = 10 积分；抵扣积分 = round(标价 × 比例 × 10) ---------- */
+  function pointsFor(item) {
+    return Math.round((Number(item.price) || 0) * (Number(item.deduct) || PRICING.DEDUCT_DEFAULT) * PRICING.POINTS_PER_YUAN);
+  }
+  function pointsToYuan(points) {
+    return Math.round(points / PRICING.POINTS_PER_YUAN * 100) / 100;
+  }
+  function cashLeft(item) {
+    return Math.max(0, Math.round((item.price - pointsToYuan(pointsFor(item))) * 100) / 100);
+  }
 
   function byId(id) { return doc.getElementById(id); }
   function qs(sel, root) { return (root || doc).querySelector(sel); }
@@ -127,7 +139,7 @@
       '<div class="goods-body">' +
         '<h3><a href="' + detailUrl('idle', item.id) + '">' + escape(item.title) + '</a></h3>' +
         '<p>' + escape(truncate(item.desc, 52)) + '</p>' +
-        '<div class="goods-price"><b>¥' + item.price + '</b><span>可用 ' + Math.round(item.price * item.deduct) + ' 积分抵扣</span></div>' +
+        '<div class="goods-price"><b>¥' + item.price + '</b><span>可用 ' + pointsFor(item) + ' 积分抵扣</span></div>' +
         '<div class="goods-foot">' + UI.statusBadge(item.status) + '<span>' + escape(item.place) + '</span></div>' +
       '</div></article>';
   }
@@ -416,7 +428,8 @@
         '<label class="field"><span>分类</span><select name="category">' + categoryOptions('lost') + '</select></label>' +
         '<label class="field field--wide"><span>标题</span><input name="title" placeholder="例如：图书馆自习室捡到一卡通" maxlength="40"></label>' +
         '<label class="field"><span>地点</span><input name="place" list="campus-places" placeholder="例如：图书馆三楼自习室" maxlength="30"></label>' +
-        '<label class="field"><span>悬赏积分</span><input name="reward" type="number" min="0" max="2000" value="60"></label>' +
+        '<label class="field"><span>悬赏积分（0–1000）</span><input name="reward" type="number" min="0" max="1000" step="1" value="60"></label>' +
+        '<p class="field-note">1 元 = 10 积分；悬赏在发布时从你的余额预扣托管，确认归还后发放给认领者，取消认领不退。</p>' +
         '<label class="field field--wide"><span>详细描述</span><textarea name="desc" rows="4" placeholder="写下颜色、贴纸、磨损等识别细节"></textarea></label>' +
         '<div class="field field--wide"><span>物品照片</span>' + UI.imagePicker({ name: 'image', value: Data.images.card }) + '</div>' +
         '<label class="field"><span>日期</span><input name="date" type="date" value="' + new Date().toISOString().slice(0, 10) + '"></label>' +
@@ -430,17 +443,19 @@
           UI.toast('请把必填项补充完整', 'warn'); return false;
         }
         var u = user();
-        var record = Store.addItem('lost', {
+        Store.publish('lost', {
           kind: val(form, 'kind'), category: val(form, 'category'), title: val(form, 'title'),
           place: val(form, 'place'), reward: Number(val(form, 'reward')) || 0,
           desc: val(form, 'desc'), image: pickedImage(root, 'image', 'card'),
           date: val(form, 'date') || new Date().toISOString().slice(0, 10),
           question: val(form, 'question'), answer: val(form, 'answer'),
-          tags: ['新发布', val(form, 'category')], status: '待认领',
+          tags: ['新发布', val(form, 'category')],
           owner: u.username, ownerId: u.id
+        }).then(function (res) {
+          if (!res.ok) { UI.toast(res.message || '发布失败，请稍后重试', 'error'); return; }
+          UI.toast('启事已发布，愿它早日物归原主');
+          global.setTimeout(function () { global.location.href = detailUrl('lost', res.item.id); }, 500);
         });
-        UI.toast('启事已发布，愿它早日物归原主');
-        global.setTimeout(function () { global.location.href = detailUrl('lost', record.id); }, 500);
         return true;
       }
     });
@@ -486,7 +501,8 @@
         '<form id="form-errand" class="form-grid" novalidate>' +
         '<label class="field field--wide"><span>任务标题</span><input name="title" placeholder="例如：本科快递站代取三件快递" maxlength="40"></label>' +
         '<label class="field"><span>分类</span><select name="category">' + categoryOptions('errand') + '</select></label>' +
-        '<label class="field"><span>悬赏积分</span><input name="reward" type="number" min="10" max="2000" value="60"></label>' +
+        '<label class="field"><span>酬劳积分（10–500）</span><input name="reward" type="number" min="10" max="500" step="1" value="60"></label>' +
+        '<p class="field-note">发布时预扣托管，完成时转给接单人；取消任务全额退回。参考：送上门 +10 积分，2 小时内加急建议 ×1.5（仅参考，不自动加价）。</p>' +
         '<label class="field"><span>地点 / 路线</span><input name="place" list="campus-places" placeholder="例如：本科快递站 → C7 宿舍" maxlength="40"></label>' +
         '<label class="field field--wide"><label class="check-line"><input type="checkbox" name="doorstep"><span>送上门（送到宿舍门口）</span></label></label>' +
         '<label class="field"><span>截止时间</span><select name="deadlineHours"><option value="2">2 小时后</option><option value="4" selected>4 小时后</option><option value="8">8 小时后</option><option value="24">明天此时</option></select></label>' +
@@ -500,16 +516,19 @@
         var u = user();
         var doorstep = form.elements.doorstep && form.elements.doorstep.checked;
         var placeText = val(form, 'place') + (doorstep ? ' · 送上门' : '');
-        var record = Store.addItem('errand', {
+        var hours = Number(val(form, 'deadlineHours')) || 4;
+        Store.publish('errand', {
           title: val(form, 'title'), category: val(form, 'category'), place: placeText,
-          reward: Number(val(form, 'reward')) || 10,
-          deadline: new Date(Date.now() + Number(val(form, 'deadlineHours')) * 3600000).toISOString(),
+          reward: Number(val(form, 'reward')) || 10, deadlineHours: hours,
+          deadline: new Date(Date.now() + hours * 3600000).toISOString(),
           desc: val(form, 'desc'), image: pickedImage(root, 'image', 'parcel'),
-          tags: ['新发布', val(form, 'category')], status: '待接单', credit: u.credit || 5,
+          tags: ['新发布', val(form, 'category')], credit: u.credit || 5,
           owner: u.username, ownerId: u.id
+        }).then(function (res) {
+          if (!res.ok) { UI.toast(res.message || '发布失败，请稍后重试', 'error'); return; }
+          UI.toast('任务已贴上任务墙');
+          global.setTimeout(function () { global.location.href = detailUrl('errand', res.item.id); }, 500);
         });
-        UI.toast('任务已贴上任务墙');
-        global.setTimeout(function () { global.location.href = detailUrl('errand', record.id); }, 500);
         return true;
       }
     });
@@ -557,11 +576,15 @@
       if (!btn) return;
       e.preventDefault();
       if (!Store.requireAuth('收藏喜欢的旧物')) return;
-      var added = Store.toggleFavorite(btn.getAttribute('data-fav'));
-      btn.classList.toggle('is-active', added);
-      btn.setAttribute('aria-pressed', String(added));
-      UI.toast(added ? '已放进我的收藏' : '已取消收藏');
-      if (state.favOnly) render();
+      var favKey = btn.getAttribute('data-fav');
+      var wantFav = !Store.isFavorite(favKey);
+      Store.setFavorite(favKey, wantFav).then(function (res) {
+        if (!res.ok) { UI.toast(res.message || '操作失败，请稍后重试', 'error'); return; }
+        btn.classList.toggle('is-active', wantFav);
+        btn.setAttribute('aria-pressed', String(wantFav));
+        UI.toast(wantFav ? '已放进我的收藏' : '已取消收藏');
+        if (state.favOnly) render();
+      });
     });
 
     showSkeleton(host, 6);
@@ -577,9 +600,10 @@
         '<form id="form-idle" class="form-grid" novalidate>' +
         '<label class="field field--wide"><span>物品名称</span><input name="title" placeholder="例如：《设计心理学》精装版" maxlength="40"></label>' +
         '<label class="field"><span>分类</span><select name="category">' + categoryOptions('idle') + '</select></label>' +
-        '<label class="field"><span>价格（元）</span><input name="price" type="number" min="1" max="20000" value="30"></label>' +
+        '<label class="field"><span>价格（元，1–5000）</span><input name="price" type="number" min="1" max="5000" step="1" value="30"></label>' +
         '<label class="field"><span>所在位置</span><input name="place" list="campus-places" placeholder="例如：C7 宿舍" maxlength="30"></label>' +
         '<label class="field"><span>积分抵扣比例</span><select name="deduct"><option value="0.3">30%</option><option value="0.5" selected>50%</option><option value="0.6">60%</option></select></label>' +
+        '<p class="field-note">1 元 = 10 积分；成交时买家抵扣的积分（标价 × 比例 × 10）同额转给卖家，剩余部分线下结清，平台不抽成。</p>' +
         '<label class="field field--wide"><span>描述</span><textarea name="desc" rows="4" placeholder="购入时间、使用痕迹、附赠的小东西…"></textarea></label>' +
         '<div class="field field--wide"><span>物品照片</span>' + UI.imagePicker({ name: 'image', value: Data.images.book }) + '</div>' +
         placeDataList() +
@@ -588,15 +612,17 @@
         var form = qs('#form-idle', root);
         if (!requireFields(form, ['title', 'place', 'desc'])) { UI.toast('请把必填项补充完整', 'warn'); return false; }
         var u = user();
-        var record = Store.addItem('idle', {
+        Store.publish('idle', {
           title: val(form, 'title'), category: val(form, 'category'), place: val(form, 'place'),
           price: Number(val(form, 'price')) || 1, deduct: Number(val(form, 'deduct')) || 0.5,
           desc: val(form, 'desc'), image: pickedImage(root, 'image', 'book'),
-          tags: ['新上架', val(form, 'category')], status: '在售',
+          tags: ['新上架', val(form, 'category')],
           owner: u.username, ownerId: u.id, credit: u.credit || 5
+        }).then(function (res) {
+          if (!res.ok) { UI.toast(res.message || '发布失败，请稍后重试', 'error'); return; }
+          UI.toast('旧物已上架，等待有缘人');
+          global.setTimeout(function () { global.location.href = detailUrl('idle', res.item.id); }, 500);
         });
-        UI.toast('旧物已上架，等待有缘人');
-        global.setTimeout(function () { global.location.href = detailUrl('idle', record.id); }, 500);
         return true;
       }
     });
@@ -659,7 +685,7 @@
             '<span class="eyebrow">' + typeName + '</span>' +
             '<div class="aside-value">' + asideValue + '</div>' +
             (type === 'errand' ? '<div class="aside-countdown countdown' + (UI.timeLeft(item.deadline).urgent ? ' is-urgent' : '') + '" data-deadline="' + escape(item.deadline) + '">' + UI.timeLeft(item.deadline).text + '</div>' : '') +
-            (type === 'idle' ? '<p class="aside-note">可用 <b>' + Math.round(item.price * item.deduct) + '</b> 积分抵扣 ¥' + Math.round(item.price * item.deduct) + '。</p>' : '') +
+            (type === 'idle' ? '<p class="aside-note">可用 <b>' + pointsFor(item) + '</b> 积分抵扣 ¥' + pointsToYuan(pointsFor(item)) + '，剩余 ¥' + cashLeft(item) + ' 线下结清。</p>' : '') +
             '<div class="aside-actions" id="detail-actions"></div>' +
           '</div>' +
           '<div class="aside-card aside-card--plain">' +
@@ -766,6 +792,14 @@
           qs('#claim-error', root).textContent = '细节似乎不太对，再想想？';
           return false;
         }
+        if (Store.isOnline()) {
+          Store.action('lost', item.id, 'claim', { answer: val(form, 'answer') }).then(function (res) {
+            if (!res.ok) { UI.toast(res.message || '认领失败，请稍后重试', 'error'); return; }
+            UI.toast('认领申请已提交，等待确认归还');
+            global.setTimeout(function () { global.location.reload(); }, 600);
+          });
+          return true;
+        }
         var u = user();
         Store.updateItem('lost', item.id, {
           status: '认领中', claimedBy: u.username, claimedById: u.id, claimContact: val(form, 'contact'),
@@ -784,10 +818,19 @@
       message: '确认后状态变为「已归还」，' + (item.reward || 0) + ' 积分悬赏将发放给认领者。',
       confirmText: '确认归还',
       onConfirm: function () {
-        Store.updateItem('lost', item.id, { status: '已归还', returnedAt: new Date().toISOString() });
-        if (item.claimedById) {
-          if (user() && item.claimedById === user().id) Store.addPoints(item.reward, '悬赏入账 · ' + item.title, 'lost');
-          else Store.creditUser(item.claimedById, item.reward, '悬赏入账 · ' + item.title);
+        if (Store.isOnline()) {
+          Store.action('lost', item.id, 'return').then(function (res) {
+            if (!res.ok) { UI.toast(res.message || '操作失败，请稍后重试', 'error'); return; }
+            UI.toast('已归还，悬赏积分已发放');
+            global.setTimeout(function () { global.location.reload(); }, 600);
+          });
+          return;
+        }
+        var held = item.escrow == null ? (item.reward || 0) : item.escrow;
+        Store.updateItem('lost', item.id, { status: '已归还', returnedAt: new Date().toISOString(), escrow: 0 });
+        if (item.claimedById && held > 0) {
+          if (user() && item.claimedById === user().id) Store.addPoints(held, '悬赏入账 · ' + item.title, 'lost');
+          else Store.creditUser(item.claimedById, held, '悬赏入账 · ' + item.title);
         }
         UI.toast('已归还，悬赏积分已发放');
         global.setTimeout(function () { global.location.reload(); }, 600);
@@ -804,6 +847,14 @@
       message: '接单后任务变为「进行中」，完成后将获得 ' + item.reward + ' 积分。',
       confirmText: '接下任务',
       onConfirm: function () {
+        if (Store.isOnline()) {
+          Store.action('errand', item.id, 'accept').then(function (res) {
+            if (!res.ok) { UI.toast(res.message || '接单失败，请稍后重试', 'error'); return; }
+            UI.toast('已接单，记得按时完成');
+            global.setTimeout(function () { global.location.reload(); }, 600);
+          });
+          return;
+        }
         Store.updateItem('errand', item.id, { status: '进行中', acceptedBy: user().username, acceptedById: user().id });
         UI.toast('已接单，记得按时完成');
         global.setTimeout(function () { global.location.reload(); }, 600);
@@ -817,12 +868,21 @@
       message: '确认后任务变为「已完成」，' + item.reward + ' 积分将结算给接单者。',
       confirmText: '确认完成',
       onConfirm: function () {
-        Store.updateItem('errand', item.id, { status: '已完成', finishedAt: new Date().toISOString() });
+        if (Store.isOnline()) {
+          Store.action('errand', item.id, 'complete').then(function (res) {
+            if (!res.ok) { UI.toast(res.message || '操作失败，请稍后重试', 'error'); return; }
+            UI.toast('积分已结算，校园因你更便利');
+            global.setTimeout(function () { global.location.reload(); }, 600);
+          });
+          return;
+        }
+        var held = item.escrow == null ? (item.reward || 0) : item.escrow;
+        Store.updateItem('errand', item.id, { status: '已完成', finishedAt: new Date().toISOString(), escrow: 0 });
         var targetId = item.acceptedById || item.ownerId;
         var target = Store.userById(targetId);
-        if (target) {
-          if (user() && target.id === user().id) Store.addPoints(item.reward, '完成跑腿 · ' + item.title, 'errand');
-          else Store.creditUser(target.id, item.reward, '完成跑腿 · ' + item.title);
+        if (target && held > 0) {
+          if (user() && target.id === user().id) Store.addPoints(held, '完成跑腿 · ' + item.title, 'errand');
+          else Store.creditUser(target.id, held, '完成跑腿 · ' + item.title);
         }
         UI.toast('积分已结算，校园因你更便利');
         global.setTimeout(function () { global.location.reload(); }, 600);
@@ -835,8 +895,21 @@
       title: '取消这个任务',
       message: '取消后任务不再接受接单。', confirmText: '确认取消',
       onConfirm: function () {
-        Store.updateItem('errand', item.id, { status: '已取消' });
-        UI.toast('任务已取消');
+        if (Store.isOnline()) {
+          Store.action('errand', item.id, 'cancel').then(function (res) {
+            if (!res.ok) { UI.toast(res.message || '取消失败，请稍后重试', 'error'); return; }
+            UI.toast('任务已取消');
+            global.setTimeout(function () { global.location.reload(); }, 600);
+          });
+          return;
+        }
+        var held = item.escrow == null ? (item.reward || 0) : item.escrow;
+        Store.updateItem('errand', item.id, { status: '已取消', escrow: 0, refundedAt: new Date().toISOString() });
+        if (held > 0 && item.ownerId) {
+          if (user() && item.ownerId === user().id) Store.addPoints(held, '任务取消退回 · ' + item.title, 'refund');
+          else Store.creditUser(item.ownerId, held, '任务取消退回 · ' + item.title);
+        }
+        UI.toast(held > 0 ? '任务已取消，托管报酬 ' + held + ' 积分已退回' : '任务已取消');
         global.setTimeout(function () { global.location.reload(); }, 600);
       }
     });
@@ -847,18 +920,30 @@
       UI.toast('这是你自己的物品，无法购买', 'warn'); return;
     }
     if (item.status !== '在售') { UI.toast('这件物品已经不能购买了', 'warn'); return; }
-    var usePoints = Math.round(item.price * item.deduct);
+    var usePoints = pointsFor(item);
     var u = user();
+    if (u.points < usePoints) {
+      UI.toast('积分不足：本次抵扣需 ' + usePoints + ' 积分，当前 ' + u.points + '，还差 ' + (usePoints - u.points) + '。去做几单跑腿赚积分吧', 'warn');
+      return;
+    }
     UI.confirm({
       title: '确认带回这件旧物',
-      message: '将使用 ' + usePoints + ' 积分抵扣 ¥' + usePoints + '，剩余 ¥' + Math.max(0, item.price - usePoints) + ' 线下结清。当前积分 ' + u.points + '。',
+      message: '将使用 ' + usePoints + ' 积分抵扣 ¥' + pointsToYuan(usePoints) + '（抵扣积分同额转给卖家），剩余 ¥' + cashLeft(item) + ' 线下结清。当前积分 ' + u.points + '。',
       confirmText: '确认购买',
       onConfirm: function () {
+        if (Store.isOnline()) {
+          Store.action('idle', item.id, 'buy', { usePoints: usePoints }).then(function (res) {
+            if (!res.ok) { UI.toast(res.message || '购买失败，请稍后重试', 'error'); return; }
+            UI.toast('交易达成，旧物有了新的故事');
+            global.setTimeout(function () { global.location.reload(); }, 600);
+          });
+          return;
+        }
         if (!Store.spendPoints(usePoints, '闲置抵扣 · ' + item.title, 'idle')) {
           UI.toast('积分不足，去做几单跑腿赚积分吧', 'warn'); return false;
         }
-        Store.updateItem('idle', item.id, { status: '已售', buyer: user().username, buyerId: user().id });
-        Store.creditUser(item.ownerId, item.price, '旧物售出 · ' + item.title);
+        Store.updateItem('idle', item.id, { status: '已售', buyer: user().username, buyerId: user().id, pointsUsed: usePoints, cashDue: cashLeft(item) });
+        Store.creditUser(item.ownerId, usePoints, '旧物售出 · ' + item.title);
         UI.toast('交易达成，旧物有了新的故事');
         global.setTimeout(function () { global.location.reload(); }, 600);
       }
@@ -866,9 +951,12 @@
   }
 
   function toggleDetailFavorite(item) {
-    var added = Store.toggleFavorite(item.id);
-    UI.toast(added ? '已放进我的收藏' : '已取消收藏');
-    global.setTimeout(function () { global.location.reload(); }, 350);
+    var next = !Store.isFavorite(item.id);
+    Store.setFavorite(item.id, next).then(function (res) {
+      if (!res.ok) { UI.toast(res.message || '操作失败，请稍后重试', 'error'); return; }
+      UI.toast(next ? '已放进我的收藏' : '已取消收藏');
+      global.setTimeout(function () { global.location.reload(); }, 350);
+    });
   }
 
   function openMessage(item) {
@@ -881,14 +969,25 @@
       onConfirm: function (root) {
         var form = qs('#form-message', root);
         if (!requireFields(form, ['text'])) return false;
-        Store.addMessage({ itemId: item.id, itemTitle: item.title, from: user().username, text: val(form, 'text') });
-        UI.toast('留言已送达发布者');
+        Store.leaveMessage(item, val(form, 'text')).then(function (res) {
+          if (!res.ok) { UI.toast(res.message || '留言发送失败', 'error'); return; }
+          UI.toast('留言已送达发布者');
+        });
         return true;
       }
     });
   }
 
   function toggleShelf(item) {
+    if (Store.isOnline()) {
+      var act = item.status === '已下架' ? 'on' : 'off';
+      Store.action('idle', item.id, act).then(function (res) {
+        if (!res.ok) { UI.toast(res.message || '操作失败，请稍后重试', 'error'); return; }
+        UI.toast(act === 'on' ? '已重新上架' : '已下架');
+        global.setTimeout(function () { global.location.reload(); }, 450);
+      });
+      return;
+    }
     var next = item.status === '已下架' ? '在售' : '已下架';
     Store.updateItem('idle', item.id, { status: next });
     UI.toast(next === '在售' ? '已重新上架' : '已下架');
@@ -924,11 +1023,20 @@
       forms.login.addEventListener('submit', function (e) {
         e.preventDefault();
         if (!requireFields(forms.login, ['username', 'password'])) return;
-        var res = Store.login(val(forms.login, 'username'), val(forms.login, 'password'));
-        if (!res.ok) { setError(forms.login, 'password', res.message); UI.toast(res.message, 'error'); return; }
-        UI.toast('欢迎回来，' + res.user.username);
-        UI.renderHeader('home');
-        global.setTimeout(goBack, 550);
+        var btn = forms.login.querySelector('button[type="submit"]');
+        if (btn) btn.disabled = true;
+        Store.login(val(forms.login, 'username'), val(forms.login, 'password')).then(function (res) {
+          if (btn) btn.disabled = false;
+          if (!res.ok) { setError(forms.login, 'password', res.message); UI.toast(res.message, 'error'); return; }
+          UI.toast('欢迎回来，' + res.user.username);
+          UI.renderHeader('home');
+          // 管理员 / 超级管理员登录后直接进入管理后台
+          if (res.role === 'admin' || res.role === 'superadmin') {
+            global.setTimeout(function () { global.location.href = 'admin.html'; }, 550);
+            return;
+          }
+          global.setTimeout(goBack, 550);
+        });
       });
     }
     if (forms.register) {
@@ -938,11 +1046,15 @@
         var sid = val(forms.register, 'studentId');
         if (!/^\d{6,12}$/.test(sid)) { setError(forms.register, 'studentId', '学号应为 6–12 位数字'); return; }
         if (val(forms.register, 'confirmId') !== sid) { setError(forms.register, 'confirmId', '两次学号不一致'); return; }
-        var res = Store.register({ username: val(forms.register, 'username'), studentId: sid });
-        if (!res.ok) { UI.toast(res.message, 'error'); return; }
-        UI.toast('注册成功，赠送 200 积分');
-        UI.renderHeader('home');
-        global.setTimeout(goBack, 650);
+        var btn = forms.register.querySelector('button[type="submit"]');
+        if (btn) btn.disabled = true;
+        Store.register({ username: val(forms.register, 'username'), studentId: sid }).then(function (res) {
+          if (btn) btn.disabled = false;
+          if (!res.ok) { UI.toast(res.message, 'error'); return; }
+          UI.toast('注册成功，赠送 ' + (PRICING.SIGNUP_BONUS || 70) + ' 积分');
+          UI.renderHeader('home');
+          global.setTimeout(goBack, 650);
+        });
       });
     }
   }
@@ -959,6 +1071,12 @@
     byId('profile-points').textContent = u.points.toLocaleString('zh-CN');
     byId('profile-stars').innerHTML = UI.stars(u.credit);
     byId('profile-credit').textContent = Number(u.credit).toFixed(1);
+
+    // 在线模式：显示角色徽标；管理员 / 超级管理员显示后台入口
+    var roleEl = byId('profile-role');
+    if (roleEl && u.role) { roleEl.textContent = Store.roleLabel() || u.role; roleEl.hidden = false; }
+    var adminEntry = byId('admin-entry');
+    if (adminEntry && Store.isAdmin()) adminEntry.hidden = false;
 
     var published = [];
     ['lost', 'errand', 'idle'].forEach(function (type) {
@@ -1069,14 +1187,31 @@
       if (!isPhone && !isEmail) { setError(form, 'contact', '请填写手机号或邮箱'); return; }
       var content = val(form, 'content');
       if (content.length < 10) { setError(form, 'content', '再多写几句吧（至少 10 个字）'); return; }
-      Store.addFeedback({ name: val(form, 'name'), contact: contact, type: val(form, 'type'), content: content });
-      form.reset();
-      UI.openModal({
-        title: '已经收到啦', subtitle: '谢谢你愿意帮这本生活志变得更好。',
-        body: '<div class="thanks-box"><span> feedback no. ' + String(Store.feedback().length).padStart(3, '0') + '</span>' +
-          '<p>我们会在 3 个工作日内阅读你的建议。若留下的是手机号，也可能收到一条来自学生会的回访。</p></div>',
-        confirmText: '好的', cancelText: '继续逛逛'
+      Store.submitFeedback({ name: val(form, 'name'), contact: contact, type: val(form, 'type'), content: content }).then(function (res) {
+        if (!res.ok) { UI.toast(res.message || '提交失败，请稍后重试', 'error'); return; }
+        form.reset();
+        UI.openModal({
+          title: '已经收到啦', subtitle: '谢谢你愿意帮这本生活志变得更好。',
+          body: '<div class="thanks-box"><span> feedback no. ' + String(Store.feedback().length).padStart(3, '0') + '</span>' +
+            '<p>我们会在 3 个工作日内阅读你的建议。若留下的是手机号，也可能收到一条来自学生会的回访。</p></div>',
+          confirmText: '好的', cancelText: '继续逛逛'
+        });
       });
+    });
+  }
+
+  /** 右下角轻提示：仅在检测到后端时显示，不改变离线版任何行为 */
+  function markMode() {
+    if (!global.CampusAPI || !global.CampusAPI.detect) return;
+    global.CampusAPI.detect(function (online) {
+      var old = byId('mode-chip');
+      if (old && old.parentNode) old.parentNode.removeChild(old);
+      if (!online) return;
+      var chip = doc.createElement('div');
+      chip.id = 'mode-chip';
+      chip.className = 'mode-chip';
+      chip.textContent = '在线模式 · 后端已连接';
+      doc.body.appendChild(chip);
     });
   }
 
@@ -1090,6 +1225,7 @@
     var page = doc.body.getAttribute('data-page') || 'home';
     UI.renderHeader(page);
     UI.renderFooter();
+    markMode();
 
     switch (page) {
       case 'home': initHome(); break;

@@ -20,7 +20,7 @@ const shortDesc = computed(() => {
 })
 const left = computed(() => timeLeft(props.item.deadline, ui.now))
 const isFav = computed(() => dataStore.isFavorite(props.item.id))
-const deductPoints = computed(() => Math.round((props.item.price || 0) * (props.item.deduct || 0)))
+const deductPoints = computed(() => Math.round((props.item.price || 0) * (props.item.deduct || 0) * 10))
 
 function imgError(e) {
   e.target.classList.add('is-broken')

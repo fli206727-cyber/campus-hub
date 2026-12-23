@@ -133,7 +133,7 @@ function submit() {
         <label class="field" :class="{ 'has-error': errors.category }"><span>分类</span><select v-model="form.category"><option v-for="c in SEED.categories.lost" :key="c">{{ c }}</option></select></label>
         <label class="field field--wide" :class="{ 'has-error': errors.title }"><span>标题</span><input v-model="form.title" maxlength="40" placeholder="例如：图书馆自习室捡到一卡通"><small class="field-error">{{ errors.title }}</small></label>
         <label class="field" :class="{ 'has-error': errors.place }"><span>地点</span><input v-model="form.place" list="campus-places" maxlength="30" placeholder="例如：图书馆三楼自习室"><small class="field-error">{{ errors.place }}</small></label>
-        <label class="field"><span>悬赏积分</span><input v-model.number="form.reward" type="number" min="0" max="2000"></label>
+        <label class="field"><span>悬赏积分</span><input v-model.number="form.reward" type="number" min="0" max="1000"></label>
         <label class="field field--wide" :class="{ 'has-error': errors.desc }"><span>详细描述</span><textarea v-model="form.desc" rows="4" placeholder="写下颜色、贴纸、磨损等识别细节"></textarea><small class="field-error">{{ errors.desc }}</small></label>
         <div class="field field--wide"><span>物品照片</span><ImagePicker v-model="form.image" :fallback="SEED.images.card" /></div>
         <label class="field"><span>日期</span><input v-model="form.date" type="date"></label>

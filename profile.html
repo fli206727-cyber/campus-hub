@@ -21,6 +21,7 @@
       <div>
         <span class="eyebrow">MY CORNER / 我的角落</span>
         <h1 id="profile-name">同学</h1>
+        <span class="role-chip" id="profile-role" hidden></span>
         <p id="profile-id">学号 — · 加入于 —</p>
         <div class="profile-rating">
           <span id="profile-stars" aria-label="信用星级"></span>
@@ -30,6 +31,7 @@
       <div class="profile-score">
         <span class="points" id="profile-points">0</span>
         <span class="points-label">可用积分 / POINTS</span>
+        <a class="btn btn--primary btn--sm" id="admin-entry" href="admin.html" hidden>进入管理后台</a>
         <button type="button" class="btn btn--quiet btn--sm profile-logout-btn" id="logout-btn">退出登录</button>
       </div>
     </section>
@@ -54,6 +56,7 @@
   <div id="toast-root" class="toast-root" role="status" aria-live="polite"></div>
 
   <script src="js/data.js"></script>
+  <script src="js/api.js"></script>
   <script src="js/store.js"></script>
   <script src="js/ui.js"></script>
   <script src="js/app.js"></script>

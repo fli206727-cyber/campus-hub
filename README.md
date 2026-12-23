@@ -10,16 +10,37 @@
 > - 发布表单地点输入框带**真实地点联想**；跑腿发布新增「**送上门（送到宿舍门口）**」勾选。
 > - 提示：若此前已在浏览器打开过旧版，清除站点数据（localStorage）后刷新即可载入本校新数据。
 
+> **v3 更新（可选后端 + 权限系统）**
+> - 新增 `backend/` 后端服务（Node 22 + Express + SQLite + JWT），提供真实账号体系、**普通用户 / 管理员 / 超级管理员**三级权限与管理后台 `admin.html`
+> - 前端新增 `js/api.js`：检测到后端自动进入**在线模式**（登录、发布、认领、接单、购买全部走接口），检测不到则回退原有 localStorage **离线模式**；离线版仍可双击 `index.html` 独立运行
+> - 启动方式、演示账号、接口清单与权限矩阵见 [`backend/README.md`](backend/README.md)
+
+> **v4 更新（定价与积分规范）**
+> - 统一定价：**1 元 = 10 积分**，平台手续费 0%（不抽成）；注册赠送 **70 积分**
+> - 失物悬赏 **0–1000** 积分、跑腿酬劳 **10–500** 积分，发布时从发布者余额**预扣托管**；归还 / 完成转给认领人 / 接单人，跑腿取消或删除条目退回，失物取消认领不退
+> - 闲置标价 **1–5000 元**，抵扣比例固定 **30% / 50% / 60%** 三档；抵扣积分 = `标价 × 比例 × 10`，成交时同额转给卖家，剩余部分线下结清
+> - 前端卡片、详情页、购买确认与发布表单同步新口径；Vue 3 进阶版（`advanced/`）同步数字并重新构建 `dist/`
+
 ---
 
 ## 一、运行方式
 
-**直接双击 `index.html` 即可运行**，无需安装依赖、无需本地服务器、无需构建步骤。
+**方式 A（离线模式，默认）：直接双击 `index.html` 即可运行**，无需安装依赖、无需本地服务器、无需构建步骤。
 
 - 推荐浏览器：Chrome / Edge / Firefox 最新版
 - 首次打开会自动把种子数据写入浏览器 `localStorage`
 - 网络可用时加载 Google Fonts（Cormorant Garamond + Plus Jakarta Sans）与 Unsplash 图片；离线时字体自动回退到系统衬线 / 无衬线字体，图片自动回退为 CSS 渐变占位块，**不会裂图**
 - 数据仅保存在当前浏览器本地；清除站点数据即可恢复初始状态
+
+**方式 B（在线模式，启用后端与权限系统）**：
+
+```bash
+cd backend
+npm install
+npm start          # http://localhost:3001
+```
+
+然后访问 `http://localhost:3001/`（前台）或 `http://localhost:3001/admin.html`（管理后台）。前端会自动探测 `/api/health`，探测成功即进入在线模式，数据以服务器 SQLite 为准；后端未启动时自动回退方式 A。详见 [`backend/README.md`](backend/README.md)。
 
 ## 二、默认账号
 
@@ -29,13 +50,13 @@
 | 密码 | `20260001`（即学号） |
 | 初始积分 | 1280 |
 
-也可在登录页切换「注册」，用任意姓名 + 6–12 位学号开通新账号，注册即赠 200 积分。注册用户的密码就是自己的学号。
+也可在登录页切换「注册」，用任意姓名 + 6–12 位学号开通新账号，注册即赠 70 积分。注册用户的密码就是自己的学号。
 
 > 前端演示项目：账号与密码以明文形式存在浏览器 localStorage 中，仅用于本地演示，**不可用于真实生产环境**。
 
-## 三、预览说明
+## 三、页面截图
 
-页面截图、演示视频等本地材料不随代码仓库上传；直接双击 `index.html` 即可查看全部页面效果。
+`screenshots/` 目录存放 9 张页面截图源图（首页、失物招领、跑腿任务、校园闲置、详情页、登录页、意见反馈、个人中心、Vue 3 进阶版首页），均为本项目实际页面效果；截图与演示视频等本地材料不随代码仓库上传。
 
 ## 四、功能清单
 
@@ -96,23 +117,31 @@ campus-hub/
 ├── login.html        注册 / 登录页
 ├── profile.html      个人中心
 ├── feedback.html     用户反馈页
+├── admin.html        管理后台（仅管理员 / 超级管理员，需后端在线）
 ├── css/
 │   ├── base.css      设计 token、reset、排版、按钮、表单、弹窗、动效
 │   ├── layout.css    页头导航、页脚、栅格、响应式断点
-│   └── pages.css     各页面专属样式
+│   ├── pages.css     各页面专属样式
+│   └── admin.css     管理后台样式
 ├── js/
 │   ├── data.js       45 条种子数据 + 图片地址映射
-│   ├── store.js      localStorage 封装、登录态、积分钱包、搜索统计
+│   ├── api.js        在线 / 离线探测与请求层（双模式核心）
+│   ├── store.js      localStorage 封装、登录态、积分钱包、搜索统计（含在线分支）
 │   ├── ui.js         页头页脚注入、toast、弹窗、空状态、骨架屏、图片回退
-│   └── app.js        各页面逻辑（按 body[data-page] 分派）
+│   ├── app.js        各页面逻辑（按 body[data-page] 分派）
+│   └── admin.js      管理后台逻辑（统计 / 用户 / 内容审核 / 反馈 / 日志 / 权限说明）
+├── screenshots/      页面截图源图
+├── advanced/         Vue 3 进阶版源码与构建产物
+├── backend/          可选后端服务：Express + SQLite + JWT + RBAC（见 backend/README.md）
 └── README.md
 ```
 
-脚本加载顺序固定为 `data.js → store.js → ui.js → app.js`；每个文件用 IIFE 封装，只向 `window` 暴露一个命名空间对象（`CampusData` / `CampusStore` / `CampusUI`），不污染全局。
+脚本加载顺序固定为 `data.js → api.js → store.js → ui.js → app.js`（`admin.html` 只加载 `api.js → admin.js`）；每个前端文件用 IIFE 封装，只向 `window` 暴露一个命名空间对象（`CampusData` / `CampusAPI` / `CampusStore` / `CampusUI`），不污染全局。
 
 ## 六、技术实现说明
 
-- **无框架、无 CDN 组件库、无后端、无 npm**：所有交互均为原生 DOM 事件与 ES6+ 语法（使用 `var` + function 以兼容更广的浏览器解析）
+- **无框架、无 CDN 组件库、无 npm（基础版）**：所有交互均为原生 DOM 事件与 ES6+ 语法（使用 `var` + function 以兼容更广的浏览器解析）；后端为独立可选模块，不引入前端构建依赖
+- **双模式运行**：`js/api.js` 启动时探测 `/api/health`；在线时 `CampusStore` 的登录、发布、状态动作、收藏、反馈调用真实接口（JWT），本地仅作缓存；离线时完全走原有 localStorage 逻辑。在线模式下所有权限校验由后端中间件完成，前端隐藏按钮只是体验优化
 - **数据持久化**：统一走 `CampusStore`，所有 localStorage 键名集中定义在 `store.js` 顶部 `KEYS`，带 `campusHub.` 前缀与 `v1` 版本位；读写异常有 try/catch 兜底
 - **首次运行 seeding**：`Store.init()` 只在 `campusHub.seeded.v1` 不存在时写入种子数据，后续刷新不覆盖用户修改；缺失的键会自动补全
 - **图片容错**：`ui.js` 在捕获阶段监听全局 `error` 事件，图片加载失败即添加 `.is-broken` 隐藏自身，露出 `.media` 的渐变 + 网点占位背景
@@ -125,4 +154,20 @@ campus-hub/
 - 数据保存在浏览器本地，不同浏览器 / 设备之间不互通；换浏览器需重新注册
 - 倒计时基于首次 seed 时生成的截止时间，清除数据重新 seed 会重置
 - Google Fonts 与 Unsplash 需要联网获取；离线时自动降级但视觉细节会略有差异
-- 本项目为前端演示，未实现真实支付、真实即时通讯与服务端权限校验
+- 离线模式为前端演示：账号密码以明文存在 localStorage，无服务端校验；如需真实权限，请启动 `backend/` 进入在线模式
+- 在线模式下以服务器数据为准：同一浏览器先离线使用、后启动后端时，本地离线数据不会自动合并；Vue 3 进阶版暂未接入后端
+
+## 八、后端与权限系统（可选扩展）
+
+| 角色 | 登录名 | 密码 | 能力 |
+|---|---|---|---|
+| 超级管理员 | `李婕` | `20260001` | 全部后台能力 + 任命 / 撤销管理员、删除用户 |
+| 管理员 | `管理员` | `admin123456` | 内容审核、封禁 / 解封用户、调整积分、处理反馈、查看统计与日志 |
+| 普通用户 | `林知夏` | `5224210101` | 前台浏览、发布、认领、接单、购买、收藏、反馈；不能进入后台 |
+
+- 启动：`cd backend && npm install && npm start`，访问 `http://localhost:3001/`，后台为 `/admin.html`
+- 技术：Node.js 22（内置 `node:sqlite`）+ Express 4 + bcryptjs + jsonwebtoken；7 张表、30+ 接口
+- 权限模型：RBAC 权限矩阵（`backend/src/lib/roles.js`），后端每个接口二次校验，封禁 / 改角色即时生效，管理员操作全部写审计日志
+- 定价与积分：统一常量 `PRICING`（`backend/src/lib/constants.js` 与 `js/data.js` 的 `pricing` 一致）；托管由 `backend/src/lib/pricing.js` 统一处理，状态机与删除均在同一事务内结算 / 退回；管理员调分单次 ±5000
+- 测试：`npm test` 125 项接口与权限测试（含定价范围、抵扣换算、托管预扣 / 结算 / 退回）；`node test/e2e.js` 32 项浏览器端到端测试，全部通过
+- 完整说明（启动方式、演示账号、接口清单、状态机、安全设计与 FAQ）见 [`backend/README.md`](backend/README.md)

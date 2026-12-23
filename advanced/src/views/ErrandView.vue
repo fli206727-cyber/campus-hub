@@ -123,7 +123,7 @@ function submit() {
       <form class="form-grid" novalidate @submit.prevent>
         <label class="field field--wide" :class="{ 'has-error': errors.title }"><span>任务标题</span><input v-model="form.title" maxlength="40" placeholder="例如：本科快递站代取三件快递"><small class="field-error">{{ errors.title }}</small></label>
         <label class="field"><span>分类</span><select v-model="form.category"><option v-for="c in SEED.categories.errand" :key="c">{{ c }}</option></select></label>
-        <label class="field"><span>悬赏积分</span><input v-model.number="form.reward" type="number" min="10" max="2000"></label>
+        <label class="field"><span>悬赏积分</span><input v-model.number="form.reward" type="number" min="10" max="500"></label>
         <label class="field" :class="{ 'has-error': errors.place }"><span>地点 / 路线</span><input v-model="form.place" list="campus-places" maxlength="40" placeholder="例如：本科快递站 → C7 宿舍"><small class="field-error">{{ errors.place }}</small></label>
         <label class="field field--wide"><span class="inline-label">送达方式</span><label class="check-line"><input v-model="form.doorstep" type="checkbox"><span>送上门（送到宿舍门口）</span></label></label>
         <label class="field"><span>截止时间</span><select v-model.number="form.deadlineHours"><option :value="2">2 小时后</option><option :value="4">4 小时后</option><option :value="8">8 小时后</option><option :value="24">明天此时</option></select></label>

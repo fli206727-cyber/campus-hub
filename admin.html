@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="校园生活志管理后台 —— 普通用户、管理员、超级管理员三级权限。">
+  <title>管理后台 · 校园生活志</title>
+  <link rel="stylesheet" href="css/base.css">
+  <link rel="stylesheet" href="css/admin.css">
+</head>
+<body class="admin-body">
+
+  <!-- 无权限 / 未连接后端时的提示页 -->
+  <div class="admin-gate" id="admin-gate" hidden>
+    <div class="admin-gate-card">
+      <span class="admin-gate-mark">校园生活志</span>
+      <h1 id="gate-title">无法访问管理后台</h1>
+      <p id="gate-text">请确认后端服务已启动后重试。</p>
+      <div class="admin-gate-actions">
+        <a class="abtn abtn--primary" href="login.html?redirect=admin.html" id="gate-login">重新登录</a>
+        <a class="abtn abtn--ghost" href="index.html">返回前台</a>
+      </div>
+    </div>
+  </div>
+
+  <div class="admin-shell" id="admin-shell" hidden>
+    <aside class="admin-side">
+      <a class="admin-brand" href="index.html">
+        <span class="admin-brand-mark">校</span>
+        <span class="admin-brand-text">
+          <strong>校园生活志</strong>
+          <small>ADMIN CONSOLE</small>
+        </span>
+      </a>
+
+      <nav class="admin-nav" id="admin-nav" aria-label="后台导航">
+        <button type="button" data-view="overview" class="is-active">运营概览</button>
+        <button type="button" data-view="users">用户管理</button>
+        <button type="button" data-view="items">内容审核</button>
+        <button type="button" data-view="feedback">反馈处理</button>
+        <button type="button" data-view="logs">操作日志</button>
+        <button type="button" data-view="roles">权限说明</button>
+      </nav>
+
+      <div class="admin-side-foot">
+        <a href="index.html">← 返回网站前台</a>
+        <p>三级权限：普通用户 / 管理员 / 超级管理员</p>
+      </div>
+    </aside>
+
+    <main class="admin-main">
+      <header class="admin-top">
+        <div>
+          <span class="admin-eyebrow" id="admin-view-eyebrow">OVERVIEW</span>
+          <h1 id="admin-view-title">运营概览</h1>
+        </div>
+        <div class="admin-user">
+          <span class="admin-avatar" id="admin-avatar">李</span>
+          <div class="admin-user-meta">
+            <strong id="admin-username">—</strong>
+            <small id="admin-role">—</small>
+          </div>
+          <button type="button" class="abtn abtn--ghost abtn--sm" id="admin-logout">退出</button>
+        </div>
+      </header>
+
+      <div id="admin-view" class="admin-view" aria-live="polite">
+        <div class="admin-loading">正在加载…</div>
+      </div>
+    </main>
+  </div>
+
+  <!-- 轻量弹窗：积分调整等需要输入的二次操作 -->
+  <div class="admin-modal" id="admin-modal" hidden>
+    <div class="admin-modal-card" role="dialog" aria-modal="true" aria-labelledby="admin-modal-title">
+      <h2 id="admin-modal-title">操作</h2>
+      <div id="admin-modal-body"></div>
+      <p class="admin-modal-error" id="admin-modal-error"></p>
+      <div class="admin-modal-actions">
+        <button type="button" class="abtn abtn--ghost" id="admin-modal-cancel">取消</button>
+        <button type="button" class="abtn abtn--primary" id="admin-modal-ok">确认</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="admin-toast" id="admin-toast" role="status" aria-live="polite"></div>
+
+  <script src="js/api.js"></script>
+  <script src="js/admin.js"></script>
+</body>
+</html>
