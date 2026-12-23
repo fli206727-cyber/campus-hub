@@ -18,6 +18,12 @@ const PORT = parseInt(process.env.PORT, 10) || 3001;
 const HOST = process.env.HOST || '0.0.0.0';
 const ROOT = path.join(__dirname, '..', '..'); // campus-hub 根目录
 
+// 生产环境必须显式设置 JWT_SECRET（缺失则拒绝启动，避免误用开发默认密钥；开发环境仅打印 [安全提示]）
+if (process.env.NODE_ENV === 'production' && !process.env.JWT_SECRET) {
+  console.error('[启动失败] 生产环境（NODE_ENV=production）必须设置 JWT_SECRET 环境变量；当前未设置，已拒绝启动。');
+  process.exit(1);
+}
+
 // 1. 初始化数据库；空库自动写入 45 条种子数据与三个演示账号
 initSchema();
 const empty = db.prepare('SELECT COUNT(*) AS n FROM users').get().n === 0;

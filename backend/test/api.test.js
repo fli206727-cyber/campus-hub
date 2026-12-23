@@ -44,7 +44,7 @@ async function api(method, p, opts) {
   });
   let json = null;
   try { json = await res.json(); } catch (e) { /* ignore */ }
-  return { status: res.status, body: json, ok: !!(json && json.ok) };
+  return { status: res.status, body: json, ok: !!(json && json.ok), headers: res.headers };
 }
 
 async function waitForServer(child) {
@@ -953,6 +953,140 @@ async function run() {
   const cleanupAnon = await api('DELETE', '/api/items/' + encodeURIComponent(anonId), { token: zhouToken });
   const cleanupAnon2 = await api('DELETE', '/api/items/' + encodeURIComponent(anonControlItem.body.data.item.id), { token: zhouToken });
   check('发布者可删除自己的匿名 / 实名条目', cleanupAnon.status === 200 && cleanupAnon2.status === 200, [cleanupAnon.status, cleanupAnon2.status]);
+
+  console.log('\n=== 18. v7.1 加固：ownerId 防反查 / 删除用户释放名单 / 匿名筛选 / 通用限流 ===');
+
+  // —— 18.1 ownerId 过滤防反查：匿名条目不可被游客 / 其他用户按 ownerId 枚举 ——
+  const ownerAnonA = await api('POST', '/api/items', {
+    token: zhouToken,
+    body: { type: 'idle', category: '教材书籍', title: '匿名反查测试甲', desc: '用于验证 ownerId 过滤不会泄露匿名条目', place: '图书馆', price: 20, deduct: 0.5, anonymous: true }
+  });
+  const ownerAnonB = await api('POST', '/api/items', {
+    token: zhouToken,
+    body: { type: 'idle', category: '教材书籍', title: '匿名反查测试乙', desc: '第二条匿名条目，用于验证 ownerId 过滤', place: '图书馆', price: 21, deduct: 0.5, anonymous: true }
+  });
+  const ownerPublic = await api('POST', '/api/items', {
+    token: zhouToken,
+    body: { type: 'idle', category: '教材书籍', title: '实名反查对照条目', desc: '实名发布的对照条目，按 ownerId 应可查到', place: '图书馆', price: 22, deduct: 0.5 }
+  });
+  const ownerAnonIds = [ownerAnonA, ownerAnonB].map((r) => r.body.data.item.id);
+  const ownerPublicId = ownerPublic.body.data.item.id;
+  check('ownerId 反查测试数据准备完成（2 条匿名 + 1 条实名）',
+    ownerAnonA.status === 200 && ownerAnonB.status === 200 && ownerPublic.status === 200 &&
+    ownerAnonA.body.data.item.anonymous === true && ownerAnonB.body.data.item.anonymous === true && ownerPublic.body.data.item.anonymous === false,
+    [ownerAnonA.status, ownerAnonB.status, ownerPublic.status]);
+
+  const guestByOwner = await api('GET', '/api/items?ownerId=' + encodeURIComponent(zhouId) + '&limit=200');
+  const guestOwnerIds = (guestByOwner.body.data.items || []).map((x) => x.id);
+  check('游客按 ownerId 查询：只返回实名条目，不含匿名条目',
+    guestByOwner.status === 200 && guestOwnerIds.indexOf(ownerPublicId) !== -1 &&
+    ownerAnonIds.every((id) => guestOwnerIds.indexOf(id) === -1), guestOwnerIds);
+
+  const otherByOwner = await api('GET', '/api/items?ownerId=' + encodeURIComponent(zhouId) + '&limit=200', { token: tokenUser });
+  const otherOwnerIds = (otherByOwner.body.data.items || []).map((x) => x.id);
+  check('其他登录用户按 ownerId 查询：同样不含匿名条目',
+    otherByOwner.status === 200 && otherOwnerIds.indexOf(ownerPublicId) !== -1 &&
+    ownerAnonIds.every((id) => otherOwnerIds.indexOf(id) === -1), otherOwnerIds);
+
+  const selfByOwner = await api('GET', '/api/items?ownerId=' + encodeURIComponent(zhouId) + '&limit=200', { token: zhouToken });
+  const selfOwnerItems = selfByOwner.body.data.items || [];
+  const selfOwnerIds = selfOwnerItems.map((x) => x.id);
+  check('发布者本人按 ownerId 查询：包含自己的匿名条目且返回真实发布者',
+    selfByOwner.status === 200 && ownerAnonIds.every((id) => selfOwnerIds.indexOf(id) !== -1) &&
+    selfOwnerIds.indexOf(ownerPublicId) !== -1 &&
+    selfOwnerItems.filter((x) => ownerAnonIds.indexOf(x.id) !== -1).every((x) => x.owner === '周予安' && x.ownerId === zhouId && x.anonymous === true),
+    selfOwnerItems.map((x) => [x.id, x.anonymous]));
+
+  const adminByOwner = await api('GET', '/api/items?ownerId=' + encodeURIComponent(zhouId) + '&limit=200', { token: tokenAdmin });
+  const adminOwnerIds = (adminByOwner.body.data.items || []).map((x) => x.id);
+  check('管理员按 ownerId 查询：可见该用户全部匿名与实名条目',
+    adminByOwner.status === 200 && ownerAnonIds.every((id) => adminOwnerIds.indexOf(id) !== -1) &&
+    adminOwnerIds.indexOf(ownerPublicId) !== -1, adminOwnerIds);
+
+  // —— 18.2 后台内容审核「只看匿名」筛选（anonymous=1） ——
+  const adminAnonFilter = await api('GET', '/api/admin/items?anonymous=1&limit=100', { token: tokenAdmin });
+  const adminAnonList = adminAnonFilter.body.data ? adminAnonFilter.body.data.items || [] : [];
+  check('后台内容审核 anonymous=1 仅返回匿名条目（含刚发布的 2 条，不含实名对照条目）',
+    adminAnonFilter.status === 200 && adminAnonList.length >= 2 && adminAnonList.every((x) => x.anonymous === true) &&
+    ownerAnonIds.every((id) => adminAnonList.some((x) => x.id === id)) &&
+    !adminAnonList.some((x) => x.id === ownerPublicId),
+    { total: adminAnonFilter.body.data && adminAnonFilter.body.data.total, ids: adminAnonList.map((x) => [x.id, x.anonymous]) });
+  const adminAnonTruthy = await api('GET', '/api/admin/items?anonymous=true&limit=100', { token: tokenAdmin });
+  const adminAnonAll = await api('GET', '/api/admin/items?limit=100', { token: tokenAdmin });
+  check('anonymous 参数只认 1：anonymous=true 不启用筛选（总数与不带参数一致且含实名条目）',
+    adminAnonTruthy.status === 200 && adminAnonAll.status === 200 &&
+    adminAnonTruthy.body.data.total === adminAnonAll.body.data.total &&
+    adminAnonTruthy.body.data.items.some((x) => x.anonymous === false),
+    [adminAnonTruthy.body.data && adminAnonTruthy.body.data.total, adminAnonAll.body.data && adminAnonAll.body.data.total]);
+  const userAnonFilter = await api('GET', '/api/admin/items?anonymous=1', { token: tokenUser });
+  check('普通用户访问后台匿名筛选仍被拦截（403 FORBIDDEN）',
+    userAnonFilter.status === 403 && userAnonFilter.body.code === 'FORBIDDEN', userAnonFilter.body);
+
+  // 清理 18.1 / 18.2 造出的条目
+  const cleanupOwner = [];
+  for (const iid of ownerAnonIds.concat([ownerPublicId])) {
+    cleanupOwner.push(await api('DELETE', '/api/items/' + encodeURIComponent(iid), { token: zhouToken }));
+  }
+  check('清理 ownerId / 匿名筛选测试条目成功', cleanupOwner.every((r) => r.status === 200), cleanupOwner.map((r) => r.status));
+
+  // —— 18.3 删除用户释放其注册名单名额 ——
+  const regSu = await api('POST', '/api/auth/register', { body: { username: '苏晚', studentId: '20260000003' } });
+  check('删除用户前：名单内学生「苏晚」可注册（200）',
+    regSu.status === 200 && regSu.body.data.user.username === '苏晚' && regSu.body.data.user.studentId === '20260000003', regSu.body);
+  const suId = regSu.body.data.user.id;
+  const delSu = await api('DELETE', '/api/admin/users/' + encodeURIComponent(suId), { token: tokenSuper });
+  check('超管可删除刚注册的用户（200）', delSu.status === 200 && delSu.body.ok === true, delSu.body);
+  const rosterSuAfter = await api('GET', '/api/admin/roster?q=' + encodeURIComponent('苏晚'), { token: tokenAdmin });
+  const suEntry = (rosterSuAfter.body.data.roster || []).filter((r) => r.code === '20260000003')[0];
+  check('删除用户后其注册名单名额被释放（usedBy / usedAt 为空）',
+    rosterSuAfter.status === 200 && !!suEntry && suEntry.usedBy === null && suEntry.usedAt === null, suEntry);
+  const regSuAgain = await api('POST', '/api/auth/register', { body: { username: '苏晚', studentId: '20260000003' } });
+  check('释放后的名单名额可重新注册（200）',
+    regSuAgain.status === 200 && regSuAgain.body.data.user.username === '苏晚', regSuAgain.body);
+  const loginSu = await api('POST', '/api/auth/login', { body: { username: '苏晚', password: '20260000003' } });
+  check('重新注册的账号可正常登录（200）', loginSu.status === 200 && loginSu.body.data.user.username === '苏晚', loginSu.status);
+
+  // —— 18.4 通用接口频率限制（放在最后，避免影响前面需要同 IP 调这些接口的用例） ——
+  // 反馈：按 IP 15 次 / 10 分钟（本用例之前已提交 2 次成功反馈，继续提交直到出现 429）
+  let fbOk = 0;
+  let fb429 = null;
+  for (let i = 0; i < 20; i += 1) {
+    const r = await api('POST', '/api/feedback', { body: { name: '限流测试', contact: '13800000000', type: '其他', content: '限流测试反馈内容-' + i } });
+    if (r.status === 200) fbOk += 1;
+    else if (r.status === 429) { fb429 = r; break; }
+  }
+  const fbRetry = fb429 && fb429.headers ? String(fb429.headers.get('retry-after') || '') : '';
+  check('反馈提交触发频率限制（429 TOO_MANY_REQUESTS，此前有成功提交）',
+    fbOk >= 1 && !!fb429 && fb429.body.code === 'TOO_MANY_REQUESTS', { fbOk, body: fb429 && fb429.body });
+  check('反馈限流响应带可解析的 Retry-After 头（1–600 秒）',
+    /^\d+$/.test(fbRetry) && Number(fbRetry) > 0 && Number(fbRetry) <= 600, fbRetry);
+
+  // 给发布者留言：按 IP|用户 40 次 / 10 分钟
+  let msgOk = 0;
+  let msg429 = null;
+  for (let i = 0; i < 45; i += 1) {
+    const r = await api('POST', '/api/items/I01/messages', { token: tokenUser, body: { text: '限流测试留言-' + i } });
+    if (r.status === 200) msgOk += 1;
+    else if (r.status === 429) { msg429 = r; break; }
+  }
+  const msgRetry = msg429 && msg429.headers ? String(msg429.headers.get('retry-after') || '') : '';
+  check('给发布者留言触发频率限制（429 TOO_MANY_REQUESTS，此前有成功留言）',
+    msgOk >= 1 && !!msg429 && msg429.body.code === 'TOO_MANY_REQUESTS', { msgOk, body: msg429 && msg429.body });
+  check('留言限流响应带可解析的 Retry-After 头', /^\d+$/.test(msgRetry) && Number(msgRetry) > 0, msgRetry);
+
+  // 注册：按 IP 20 次 / 10 分钟（请求进入即计数，校验失败也计；本用例之前已调用 17 次注册）
+  let regHits = 0;
+  let reg429 = null;
+  for (let i = 0; i < 25; i += 1) {
+    const r = await api('POST', '/api/auth/register', { body: { username: 'x', studentId: '1' } });
+    regHits += 1;
+    if (r.status === 429) { reg429 = r; break; }
+  }
+  const regRetry = reg429 && reg429.headers ? String(reg429.headers.get('retry-after') || '') : '';
+  check('注册接口触发频率限制（429 TOO_MANY_REQUESTS，校验失败的请求同样计数）',
+    !!reg429 && reg429.body.code === 'TOO_MANY_REQUESTS' && regHits >= 1 && regHits < 25, { regHits, body: reg429 && reg429.body });
+  check('注册限流响应带可解析的 Retry-After 头', /^\d+$/.test(regRetry) && Number(regRetry) > 0, regRetry);
+  check('通用限流错误文案为「操作过于频繁，请稍后重试」', !!reg429 && reg429.body.message === '操作过于频繁，请稍后重试', reg429 && reg429.body);
 
   console.log('\n========================================');
   console.log('测试完成：通过 ' + passed + ' 项，失败 ' + failed + ' 项');

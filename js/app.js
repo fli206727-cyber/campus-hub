@@ -743,6 +743,10 @@
         html += '<button class="btn btn--quiet btn--full" data-act="shelf">' + (item.status === '已下架' ? '重新上架' : '下架物品') + '</button>';
       }
     }
+    // 发布者本人（含匿名发布者）可编辑已发布内容的文字 / 价格或悬赏 / 匿名设置
+    if (u && (item.ownerId === u.id || item.owner === u.username)) {
+      html += '<button class="btn btn--ghost btn--full" data-act="edit">编辑内容</button>';
+    }
     if (!u) html += '<p class="aside-note">登录后可认领、接单、收藏与购买。</p>';
     host.innerHTML = html;
 
@@ -762,8 +766,107 @@
         case 'message': openMessage(item); break;
         case 'contact': contactOwner(item); break;
         case 'shelf': toggleShelf(item); break;
+        case 'edit': openEditItem(type, item); break;
       }
     };
+  }
+
+  /** 发布者编辑已发布内容：标题 / 描述 / 地点 / 价格或悬赏 / 匿名开关 */
+  function openEditItem(type, item) {
+    var isIdle = type === 'idle';
+    // 悬赏 / 酬劳仅在「待认领 / 待接单」时可调，其余状态锁定（旧离线条目缺 status 视为仍待认领 / 待接单）
+    var rewardLocked = false;
+    if (!isIdle) {
+      var openStatus = type === 'lost' ? '待认领' : '待接单';
+      rewardLocked = !!item.status && item.status !== openStatus;
+    }
+    var rewardLabel = type === 'lost' ? '悬赏积分' : '酬劳积分';
+    var rewardMin = type === 'lost' ? 0 : 10;
+    var rewardMax = type === 'lost' ? 1000 : 500;
+
+    var valueFields = '';
+    if (isIdle) {
+      valueFields +=
+        '<label class="field"><span>价格（元，1–5000）</span>' +
+          '<input name="price" type="number" min="1" max="5000" step="1" value="' + escape(item.price == null ? '' : item.price) + '">' +
+        '</label>';
+    } else {
+      valueFields +=
+        '<label class="field"><span>' + rewardLabel + '（' + rewardMin + '–' + rewardMax + '）</span>' +
+          '<input name="reward" type="number" min="' + rewardMin + '" max="' + rewardMax + '" step="1" value="' + escape(item.reward == null ? 0 : item.reward) + '"' +
+          (rewardLocked ? ' disabled' : '') + '>' +
+        '</label>';
+      if (rewardLocked) {
+        valueFields += '<p class="field-note">当前状态不可修改悬赏 / 酬劳，仅可改文字与匿名设置</p>';
+      }
+    }
+
+    var statusNote = '当前状态：' + (item.status || '—') + '。';
+    if (isIdle) statusNote += '价格调整后前台展示与积分抵扣会同步更新。';
+    else if (rewardLocked) statusNote += '当前状态不可修改悬赏 / 酬劳，仅可改文字与匿名设置。';
+    else statusNote += rewardLabel + '调整会同步托管积分。';
+
+    UI.openModal({
+      title: '编辑已发布内容',
+      subtitle: '保存后会立即同步到前台展示。',
+      eyebrow: 'EDIT POST',
+      confirmText: '保存修改',
+      wide: true,
+      body:
+        '<form id="form-edit" class="form-grid" novalidate>' +
+          '<label class="field field--wide"><span>标题</span><input name="title" maxlength="60" value="' + escape(item.title || '') + '"></label>' +
+          '<label class="field field--wide"><span>详细描述</span><textarea name="desc" rows="4" maxlength="800">' + escape(item.desc || '') + '</textarea></label>' +
+          '<label class="field"><span>地点</span><input name="place" maxlength="60" value="' + escape(item.place || '') + '"></label>' +
+          valueFields +
+          '<label class="field field--wide"><label class="check-line"><input type="checkbox" name="anonymous"' + (item.anonymous ? ' checked' : '') + '><span>匿名发布（前台不显示真实姓名，管理员后台仍可查看真实发布者）</span></label></label>' +
+          '<p class="field-note">' + escape(statusNote) + '</p>' +
+        '</form>',
+      onConfirm: function (root) {
+        var form = qs('#form-edit', root);
+        clearErrors(form);
+        var title = val(form, 'title');
+        var desc = val(form, 'desc');
+        var place = val(form, 'place');
+        var ok = true;
+        if (title.length < 2) { setError(form, 'title', '标题至少需要 2 个字符'); ok = false; }
+        if (desc.length < 5) { setError(form, 'desc', '描述至少需要 5 个字符'); ok = false; }
+        if (!ok) { UI.toast('请把必填项补充完整', 'warn'); return false; }
+
+        var patch = {
+          title: title,
+          desc: desc,
+          place: place,
+          anonymous: !!(form.elements.anonymous && form.elements.anonymous.checked)
+        };
+        if (isIdle) {
+          var price = Number(val(form, 'price'));
+          if (!isFinite(price) || Math.floor(price) !== price || price < 1 || price > 5000) {
+            setError(form, 'price', '价格需为 1–5000 元的整数');
+            UI.toast('价格需为 1–5000 元的整数', 'warn');
+            return false;
+          }
+          patch.price = price;
+        } else if (!rewardLocked) {
+          var reward = Number(val(form, 'reward'));
+          if (!isFinite(reward) || Math.floor(reward) !== reward || reward < rewardMin || reward > rewardMax) {
+            setError(form, 'reward', rewardLabel + '需为 ' + rewardMin + '–' + rewardMax + ' 的整数');
+            UI.toast(rewardLabel + '需为 ' + rewardMin + '–' + rewardMax + ' 的整数', 'warn');
+            return false;
+          }
+          patch.reward = reward;
+        }
+        // 返回 Promise：保存失败保留弹窗并提示，成功则关闭弹窗后刷新页面
+        return Store.editItem(type, item.id, patch).then(function (res) {
+          if (!res.ok) {
+            UI.toast(res.message || '保存失败', 'error');
+            return false;
+          }
+          UI.toast(res.message || '已保存');
+          global.setTimeout(function () { global.location.reload(); }, 450);
+          return true;
+        });
+      }
+    });
   }
 
   function contactOwner(item) {

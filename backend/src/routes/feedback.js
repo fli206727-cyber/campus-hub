@@ -4,10 +4,12 @@ const express = require('express');
 const { db, now, uid } = require('../db');
 const { ok, wrap, ApiError } = require('../lib/http');
 const { authRequired } = require('../middleware/auth');
+const rateLimit = require('../lib/rateLimit');
 
 const router = express.Router();
 
-router.post('/', wrap((req, res) => {
+// 反馈提交：同一 IP 10 分钟最多 15 次（防止刷反馈），请求进入即计数（校验失败也计）
+router.post('/', rateLimit.limitMiddleware('feedback', 15, rateLimit.WINDOW_MS), wrap((req, res) => {
   const body = req.body || {};
   const content = String(body.content || '').trim();
   if (content.length < 5 || content.length > 500) {

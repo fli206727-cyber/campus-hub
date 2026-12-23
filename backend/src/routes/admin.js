@@ -186,6 +186,8 @@ router.delete('/users/:id', requirePerm('admin:user:delete'), wrap((req, res) =>
     db.prepare('DELETE FROM favorites WHERE user_id = ?').run(row.id);
     db.prepare('DELETE FROM messages WHERE user_id = ?').run(row.id);
     db.prepare('DELETE FROM rename_requests WHERE user_id = ?').run(row.id);
+    // 释放该用户占用的注册名单名额：原姓名 + 学号 / 工号可重新注册，管理员也可删除该名单行
+    db.prepare('UPDATE roster SET used_by = NULL, used_at = NULL WHERE used_by = ?').run(row.id);
     db.prepare('DELETE FROM users WHERE id = ?').run(row.id);
     audit(req.user, 'user.delete', 'user', row.id, { username: row.username, studentId: row.student_id });
   });
@@ -480,6 +482,8 @@ router.get('/items', requirePerm('admin:moderate'), wrap((req, res) => {
     where.push('type = ?'); params.push(type);
   }
   if (req.query.status) { where.push('status = ?'); params.push(String(req.query.status)); }
+  // 只看匿名发布的内容（仅认 anonymous=1，其他值忽略）
+  if (String(req.query.anonymous || '') === '1') where.push('anonymous = 1');
   const q = String(req.query.q || '').trim();
   if (q) {
     where.push('(title LIKE ? OR description LIKE ? OR owner_name LIKE ? OR id LIKE ?)');

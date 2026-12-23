@@ -25,8 +25,14 @@ npm start            # 默认 http://localhost:3001
 
 - 首次启动会自动建表并写入：**45 条种子内容**（与前端 `js/data.js` 完全一致）、**3 个演示账号**、**14 条预设注册名单**（读取前端 `js/data.js` 的 `CampusData.roster`，三个演示账号对应行标记为已注册）、李婕的 6 条初始积分流水、2 条示例反馈。
 - 端口可用环境变量 `PORT` 覆盖；数据库文件默认 `backend/data/campus.db`，可用 `CAMPUS_DB` 覆盖。
-- 生产部署请设置 `JWT_SECRET` 环境变量（默认值是开发用密钥）；未设置时启动日志会打印 `[安全提示]`。
+- 生产部署必须设置 `JWT_SECRET`：`NODE_ENV=production` 且未设置 `JWT_SECRET` 时服务打印 `[启动失败]` 并直接退出（`exit 1`），避免误用开发默认密钥；开发环境未设置仅打印 `[安全提示]`。
 - 也直接双击打开 `index.html`（`file://`）：前端会尝试连接 `http://localhost:3001`，连不上则自动走离线模式，**不影响离线版的独立运行**。
+
+### 生产部署、备份与 CI
+
+- **生产启动**：`NODE_ENV=production JWT_SECRET=<至少 32 位随机串> npm start`；缺少 `JWT_SECRET` 会拒绝启动。建议由反向代理（Nginx 等）终止 HTTPS 并转发到 `127.0.0.1:3001`。
+- **数据库备份**：`npm run backup` 调用 `scripts/backup.js`，通过 SQLite 的 `VACUUM INTO` 在线生成一致性快照（不阻塞正在运行的服务），输出到 `backend/data/backups/campus-YYYYMMDD-HHmmss.db` 并打印路径与体积；目录不存在会自动创建。可用 `CAMPUS_DB` 指定其他库文件、`CAMPUS_BACKUP_DIR` 指定输出目录。备份目录已写入根目录 `.gitignore`，不会入库。
+- **CI**：`.github/workflows/ci.yml` 在 push / pull_request 时于 `ubuntu-latest` 上使用 Node 22，进入 `backend` 目录（有 `package-lock.json` 则 `npm ci`，否则 `npm install`）执行 `npm test`。
 
 ### 常用命令
 
@@ -34,7 +40,8 @@ npm start            # 默认 http://localhost:3001
 npm start                  # 启动服务
 npm run dev                # 启动并监听文件变化（node --watch）
 npm run seed -- --reset    # 清空业务表并重建种子数据（谨慎，会清掉在线模式下的改动）
-npm test                   # 接口与权限回归测试（209 项，使用独立测试库 test-api.db，不污染正式数据）
+npm run backup             # 在线备份数据库到 backend/data/backups/
+npm test                   # 接口与权限回归测试（272 项，使用独立测试库 test-api.db，不污染正式数据）
 npm i --no-save puppeteer-core   # 仅首次跑端到端测试需要（不写入 package.json，不下载浏览器）
 node test/e2e.js           # 真实浏览器端到端测试（需先 npm start；使用本机 Chrome）
 ```
@@ -141,7 +148,7 @@ node test/e2e.js           # 真实浏览器端到端测试（需先 npm start�
 
 | 方法 | 路径 | 权限 | 说明 |
 |---|---|---|---|
-| POST | `/api/auth/register` | 公开 | 注册：`{ username, studentId, password? }`；`studentId` 为 11 位学号 / 工号，必须与姓名同时命中注册名单（否则 `400 NOT_IN_ROSTER`）；密码缺省为学号 / 工号，赠送 70 积分 |
+| POST | `/api/auth/register` | 公开 | 注册：`{ username, studentId, password? }`；`studentId` 为 11 位学号 / 工号，必须与姓名同时命中注册名单（否则 `400 NOT_IN_ROSTER`）；密码缺省为学号 / 工号，赠送 70 积分；同一 IP 10 分钟最多 20 次请求（请求进入即计数，校验失败也计），超限 `429 TOO_MANY_REQUESTS` + `Retry-After` |
 | POST | `/api/auth/login` | 公开 | 登录：`{ username, password }`，返回 `token`、`user`、`permissions`；同一 IP + 账号 10 分钟内失败 10 次后返回 `429 TOO_MANY_ATTEMPTS`；密码通过后校验名单准入（`code` 相同且姓名一致或 `used_by` 为本人），否则 `403 IDENTITY_MISMATCH` |
 | GET | `/api/auth/me` | 登录 | 当前用户与权限点 |
 | POST | `/api/auth/logout` | 登录 | 登出（JWT 无状态，客户端丢弃 token） |
@@ -150,15 +157,15 @@ node test/e2e.js           # 真实浏览器端到端测试（需先 npm start�
 
 | 方法 | 路径 | 权限 | 说明 |
 |---|---|---|---|
-| GET | `/api/items?type=&category=&status=&q=&page=&limit=` | 公开 | 列表、筛选、关键词搜索、分页 |
+| GET | `/api/items?type=&category=&status=&q=&ownerId=&page=&limit=` | 公开 | 列表、筛选、关键词搜索、分页。`ownerId` 过滤口径：仅发布者本人或管理员可列出其全部条目（含匿名）；游客与其他用户只能看到该发布者的非匿名条目（匿名条目不能被按 `ownerId` 反查） |
 | GET | `/api/items/:id` | 公开 | 详情（登录时附带 `favorited`） |
 | POST | `/api/items` | 登录 | 发布；状态由服务端按类型设定，客户端传入的 `status` 会被忽略；传 `anonymous: true` 为匿名发布 |
 | PATCH | `/api/items/:id` | 本人或管理员 | 修改标题 / 描述 / 分类 / 地点 / 图片 / 悬赏 / 价格 / 问答 / `anonymous`（切换匿名）等；普通用户不能直接改状态 |
 
-> **匿名发布口径**：`items.anonymous = 1` 的条目在公开列表、详情、搜索、收藏夹、状态动作返回中对游客与其他用户显示 `owner: '匿名同学'`、`ownerId: null`，且公开搜索 `q` 不会按真实发布者姓名命中匿名条目；发布者本人与管理员调用公开接口时仍返回真实 `owner` / `ownerId`。管理后台 `GET /api/admin/items` 始终返回真实发布者并附带 `ownerStudentId` / `ownerIdentity` / `ownerIdentityLabel`，可按真实姓名搜索。
+> **匿名发布口径**：`items.anonymous = 1` 的条目在公开列表、详情、搜索、收藏夹、状态动作返回中对游客与其他用户显示 `owner: '匿名同学'`、`ownerId: null`，且公开搜索 `q` 不会按真实发布者姓名命中匿名条目；`GET /api/items?ownerId=` 也只有发布者本人或管理员能看到匿名条目（游客与其他用户只能列出该发布者的非匿名条目，不能按 `ownerId` 枚举匿名内容）；发布者本人与管理员调用公开接口时仍返回真实 `owner` / `ownerId`。管理后台 `GET /api/admin/items` 始终返回真实发布者并附带 `ownerStudentId` / `ownerIdentity` / `ownerIdentityLabel`，可按真实姓名搜索，并可用 `anonymous=1` 只看匿名条目。
 | DELETE | `/api/items/:id` | 本人或管理员 | 删除条目 |
 | POST | `/api/items/:id/actions` | 登录 | 状态机动作：`{ action, answer?, usePoints? }` |
-| POST | `/api/items/:id/messages` | 登录 | 给发布者留言，写入对方站内消息 |
+| POST | `/api/items/:id/messages` | 登录 | 给发布者留言，写入对方站内消息；同一 `IP|用户` 10 分钟最多 40 次，超限 `429 TOO_MANY_REQUESTS` + `Retry-After` |
 
 **状态机**
 
@@ -209,7 +216,7 @@ node test/e2e.js           # 真实浏览器端到端测试（需先 npm start�
 
 | 方法 | 路径 | 权限 | 说明 |
 |---|---|---|---|
-| POST | `/api/feedback` | 公开（游客可投） | 提交反馈 |
+| POST | `/api/feedback` | 公开（游客可投） | 提交反馈；同一 IP 10 分钟最多 15 次，超限 `429 TOO_MANY_REQUESTS` + `Retry-After` |
 | GET | `/api/feedback/mine` | 登录 | 我的反馈 |
 
 ### 管理后台（`/api/admin/*`，均需登录且角色 ≥ 管理员）
@@ -221,14 +228,14 @@ node test/e2e.js           # 真实浏览器端到端测试（需先 npm start�
 | GET | `/api/admin/users/:id` | `admin:user:manage` | 用户详情与流水 |
 | PATCH | `/api/admin/users/:id` | `admin:user:manage`（status）/ `admin:role:manage`（role） | 封禁 / 解封、修改角色 |
 | POST | `/api/admin/users/:id/points` | `admin:user:manage` | 调整积分：`{ delta, reason }`，写流水与审计 |
-| DELETE | `/api/admin/users/:id` | `admin:user:delete` | 删除用户（仅超管） |
+| DELETE | `/api/admin/users/:id` | `admin:user:delete` | 删除用户（仅超管）；同时释放其占用的注册名单名额（`roster.used_by / used_at` 置空），原姓名 + 学号 / 工号可重新注册，该名单行也可被删除 |
 | GET | `/api/admin/roster?q=&kind=&role=&status=` | `admin:roster:manage` | 注册名单列表（姓名 / 编码 / 部门搜索，身份类别、账号角色与注册状态筛选）+ `{ total, stats: { total, used, unused } }`，最多 500 条 |
 | POST | `/api/admin/roster` | `admin:roster:manage` | 新增名单：`{ name, code, kind, role?, title, dept }`；`role` 仅 `user` / `admin`，缺省时 admin 类别 → 管理员、其余 → 普通用户；`role = admin` 仅超管可加（否则 `403 FORBIDDEN`）；写审计 `roster.add` |
 | POST | `/api/admin/roster/import` | `admin:roster:manage` | 批量导入：`{ rows }`（1–500 项）；单事务逐行校验，失败行进 `skipped` 明细；返回 `{ created, skipped, entries }`；写审计 `roster.import` |
 | DELETE | `/api/admin/roster/:id` | `admin:roster:manage` | 删除未注册名单；已注册 `409 ROSTER_USED`；写审计 `roster.delete` |
 | GET | `/api/admin/renames?status=pending\|approved\|rejected` | `admin:user:manage` | 改名申请列表（含申请人姓名 / 学号工号 / 身份、原姓名 → 新姓名、理由、审核人 / 备注 / 时间）；返回 `{ renames, total, pending }`，`pending` 为全部待审核数量 |
 | PATCH | `/api/admin/renames/:id` | `admin:user:manage` | 审核改名：`{ action: 'approve' \| 'reject', note?<200字 }`；通过时二次校验重名并在事务内更新 `users.username` / `items.owner_name` / `roster.name`、发站内消息、写审计 `rename.approve`；拒绝写审计 `rename.reject`；已处理 `409 RENAME_NOT_PENDING` |
-| GET | `/api/admin/items?type=&status=&q=&page=&limit=` | `admin:moderate` | 全部内容审核列表：**始终返回真实发布者**，每条含 `anonymous`、`ownerStudentId`、`ownerIdentity`、`ownerIdentityLabel`；`q` 可按真实发布者姓名搜索（含匿名内容） |
+| GET | `/api/admin/items?type=&status=&q=&anonymous=&page=&limit=` | `admin:moderate` | 全部内容审核列表：**始终返回真实发布者**，每条含 `anonymous`、`ownerStudentId`、`ownerIdentity`、`ownerIdentityLabel`；`q` 可按真实发布者姓名搜索（含匿名内容）；`anonymous=1` 只返回匿名发布的条目（仅认 `1`，其他值忽略） |
 | PATCH | `/api/admin/items/:id` | `admin:moderate` | 强制修改状态（审核下架 / 恢复，不触发积分） |
 | DELETE | `/api/admin/items/:id` | `admin:moderate` | 删除内容 |
 | GET | `/api/admin/feedback?status=` | `admin:feedback:manage` | 反馈列表 |
@@ -256,6 +263,10 @@ node test/e2e.js           # 真实浏览器端到端测试（需先 npm start�
 - **改名审批**：`rename_requests` 表记录每次申请（`old_name` / `new_name` / `reason` / `status` / `review_note` / `reviewed_by` / `reviewed_at`）；只有 `status = 'pending'` 可审核，通过时事务内同步 `users.username`、`items.owner_name`、`roster.name` 并发站内消息，拒绝时记录原因并通知申请人；删除用户会级联清理其改名申请。
 - **权限收口**：管理员名单（`role = admin`，含 `kind = admin` 默认角色）仅超级管理员可新增（单条与批量导入同规则）；普通管理员只能新增普通用户名单。
 - **登录防爆破**：同一 IP + 账号 10 分钟窗口内失败 10 次后返回 `429 TOO_MANY_ATTEMPTS`（`Retry-After`），登录成功清零，按账号隔离（内存 Map，进程重启清零）。
+- **通用接口限流**：`src/lib/rateLimit.js` 的 `hit / limitMiddleware` 滑动窗口计数（与登录失败计数互相独立，请求进入即计数、不区分成功失败）：`POST /api/auth/register` 按 IP 20 次 / 10 分钟、`POST /api/feedback` 按 IP 15 次 / 10 分钟、`POST /api/items/:id/messages` 按 `IP|用户` 40 次 / 10 分钟；超限返回 `429 TOO_MANY_REQUESTS`（「操作过于频繁，请稍后重试」）并带 `Retry-After`（秒）。
+- **生产密钥保护**：`NODE_ENV=production` 且未设置 `JWT_SECRET` 时服务打印 `[启动失败]` 并 `exit 1` 拒绝启动；开发环境仅提示 `[安全提示]`。
+- **匿名防反查**：公开 `GET /api/items?ownerId=` 对游客与其他用户强制附加 `anonymous = 0`，仅发布者本人与管理员可列出其匿名条目。
+- **删除用户释放名额**：`DELETE /api/admin/users/:id` 在同一事务内清空该用户占用的 `roster.used_by / used_at`，原姓名 + 学号 / 工号可重新注册，名单行也可再删除。
 - **积分安全**：所有扣减走 `addLedger`，余额不足直接拒绝并回滚事务；积分调整写流水且记审计。
 - **审计**：管理员的内容审核、用户封禁、角色变更、积分调整、删除、反馈回复、注册名单增删与批量导入全部写入 `audit_logs`。
 - **静态目录隔离**：`/backend/*` 一律 404，数据库文件与后端源码无法通过 HTTP 下载；仅托管前端静态页面。
@@ -270,9 +281,12 @@ backend/
 ├── package.json
 ├── README.md
 ├── data/
-│   └── campus.db                 SQLite 数据库（首次启动自动生成）
+│   ├── campus.db                 SQLite 数据库（首次启动自动生成）
+│   └── backups/                  npm run backup 生成的备份（不入库）
+├── scripts/
+│   └── backup.js                 在线备份（VACUUM INTO → data/backups/campus-YYYYMMDD-HHmmss.db）
 ├── src/
-│   ├── server.js                 入口：建表 / 种子 / 中间件 / 路由 / 静态托管
+│   ├── server.js                 入口：建表 / 种子 / 中间件 / 路由 / 静态托管（生产缺 JWT_SECRET 拒绝启动）
 │   ├── db.js                     连接、建表、行 → 前端口径对象
 │   ├── seed.js                   种子数据（vm 加载前端 js/data.js 保证 45 条内容与 14 条注册名单一致）
 │   ├── lib/
@@ -280,19 +294,19 @@ backend/
 │   │   ├── constants.js          分类、状态、默认状态、统一 PRICING 定价常量
 │   │   ├── pricing.js            抵扣换算、托管预扣 / 结算 / 退回
 │   │   ├── http.js               ApiError / ok / wrap 等响应助手
-│   │   ├── rateLimit.js          登录失败限流（IP + 账号，10 分钟 / 10 次，内存 Map）
+│   │   ├── rateLimit.js          登录失败限流 + 通用接口计数限流（hit / ipOf / limitMiddleware）
 │   │   └── tx.js                 事务、积分流水、审计
 │   ├── middleware/
 │   │   └── auth.js               JWT 校验、requirePerm、requireRole
 │   └── routes/
-│       ├── auth.js               注册 / 登录（注册名单校验 + 登录限流）/ 当前用户
+│       ├── auth.js               注册（IP 限流）/ 登录（失败限流 + 名单校验）/ 当前用户
 │       ├── users.js              我的资料（提交改名申请 / 我的改名申请）、流水、收藏、消息、修改密码
-│       ├── items.js              条目 CRUD、状态机、留言
-│       ├── feedback.js           反馈提交
-│       └── admin.js              后台：统计 / 用户 / 注册名单（含批量导入）/ 内容 / 反馈 / 日志
+│       ├── items.js              条目 CRUD、状态机、留言（IP|用户 限流）、ownerId 防反查
+│       ├── feedback.js           反馈提交（IP 限流）
+│       └── admin.js              后台：统计 / 用户（删除释放名单）/ 注册名单（含批量导入）/ 内容（anonymous=1）/ 反馈 / 日志
 └── test/
-    ├── api.test.js               接口与权限回归测试（209 项）
-    └── e2e.js                    浏览器端到端测试（55 项）
+    ├── api.test.js               接口与权限回归测试（272 项）
+    └── e2e.js                    浏览器端到端测试（64 项）
 ```
 
 ---
@@ -320,8 +334,8 @@ backend/
 
 | 测试 | 内容 | 结果 |
 |---|---|---|
-| `npm test`（`test/api.test.js`） | 游客权限、注册登录、越权防护、管理员 / 超管权限边界、三类状态机与积分结算、定价范围与抵扣校验、发布托管与退回、内容审核、反馈与站内消息、审计日志、用户删除、静态目录保护、注册名单与身份角色（未入册 / 配对失败 / 名单注册与登录 / 后台增删名单 / 已注册不可删）、改名申请与管理员审批（待审核不改名 / 重复申请 / 重名冲突 / 通过后同步名单与条目 / 拒绝通知 / 审核时二次冲突校验）、管理员名单权限收口、登录失败限流、批量导入与跳过明细、用户列表名单统计、修改密码与消息已读、匿名发布（公开列表与详情隐藏 / 搜索防反查 / 后台可见真实发布者与学号 / 本人可管理 / 切换匿名 / 收藏夹与动作返回） | 251 / 251 通过 |
-| `node test/e2e.js` | 在线探测、管理员 / 超管 / 普通用户登录跳转、后台视图（注册名单视图与导入导出按钮、超管 / 非超管名单弹窗差异、改名审批视图 / 拒绝弹窗 / 已拒绝筛选、匿名条目后台可见真实发布者）、个人中心角色徽标与「消息通知 / 账号安全」（含改名申请表单与历史记录）、前台发布弹窗匿名勾选与游客视角匿名展示、普通用户权限拦截页、在线发布、在线接单、后端不可达时回退离线 | 55 / 55 通过 |
+| `npm test`（`test/api.test.js`） | 游客权限、注册登录、越权防护、管理员 / 超管权限边界、三类状态机与积分结算、定价范围与抵扣校验、发布托管与退回、内容审核、反馈与站内消息、审计日志、用户删除、静态目录保护、注册名单与身份角色（未入册 / 配对失败 / 名单注册与登录 / 后台增删名单 / 已注册不可删）、改名申请与管理员审批（待审核不改名 / 重复申请 / 重名冲突 / 通过后同步名单与条目 / 拒绝通知 / 审核时二次冲突校验）、管理员名单权限收口、登录失败限流、批量导入与跳过明细、用户列表名单统计、修改密码与消息已读、匿名发布（公开列表与详情隐藏 / 搜索防反查 / 后台可见真实发布者与学号 / 本人可管理 / 切换匿名 / 收藏夹与动作返回）、`ownerId` 过滤防反查（游客 / 其他用户 / 本人 / 管理员四种视角）、后台 `anonymous=1` 只看匿名、删除用户释放名单名额并可重新注册登录、通用限流（反馈 / 留言 / 注册触发 `429 TOO_MANY_REQUESTS` + `Retry-After`） | 272 / 272 通过 |
+| `node test/e2e.js` | 在线探测、管理员 / 超管 / 普通用户登录跳转、后台视图（注册名单视图与导入导出按钮、超管 / 非超管名单弹窗差异、改名审批视图 / 拒绝弹窗 / 已拒绝筛选 / 侧栏待审核徽标、匿名条目后台可见真实发布者、内容审核「只看匿名发布」筛选）、个人中心角色徽标与「消息通知 / 账号安全」（含改名申请表单与历史记录）、前台发布弹窗匿名勾选与游客视角匿名展示、发布者「编辑内容」并切换匿名、普通用户权限拦截页、在线发布、在线接单、后端不可达时回退离线 | 64 / 64 通过 |
 
 端到端测试截图保存在工作区 `lab_shots/online/`（管理员与超管后台、用户管理、内容审核、反馈处理、操作日志、权限说明、普通用户拦截页、在线首页等）。
 
@@ -355,6 +369,12 @@ backend/
 
 **Q：`npm test` 会不会改动演示数据？**
 不会。测试使用独立数据库 `backend/data/test-api.db` 与端口 3012，结束后自动清理。
+
+**Q：怎么备份在线数据库？备份会不会中断服务？**
+执行 `npm run backup`（`node scripts/backup.js`），通过 SQLite `VACUUM INTO` 生成一致性快照到 `backend/data/backups/campus-YYYYMMDD-HHmmss.db`，不阻塞正在运行的服务；备份目录已被 `.gitignore` 忽略。恢复时停服后用备份文件替换 `backend/data/campus.db`（并删除同名 `-wal` / `-shm`）即可。
+
+**Q：生产环境启动直接退出并提示 `[启动失败]`？**
+`NODE_ENV=production` 时必须显式设置 `JWT_SECRET` 环境变量，否则服务拒绝启动，防止误用开发默认密钥。执行 `NODE_ENV=production JWT_SECRET=<随机长串> npm start` 即可。
 
 **Q：Node 版本低于 22.5？**
 本项目使用内置 `node:sqlite`。请升级 Node 22.5+；或把 `db.js` 换成 `better-sqlite3`（API 基本一致）。

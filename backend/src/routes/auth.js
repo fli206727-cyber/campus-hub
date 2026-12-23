@@ -56,7 +56,8 @@ function rosterAllowsLogin(row) {
 }
 
 // 注册：姓名 + 11 位学号 / 工号（须与注册名单精确匹配），密码默认等于学号 / 工号
-router.post('/register', wrap((req, res) => {
+// 频率限制：同一 IP 10 分钟最多 20 次注册请求（请求进入即计数，校验失败也计）
+router.post('/register', rateLimit.limitMiddleware('register', 20, rateLimit.WINDOW_MS), wrap((req, res) => {
   const username = validateUsername(req.body.username);
   const studentId = validateStudentId(req.body.studentId);
   const rawPassword = String(req.body.password || studentId).trim();

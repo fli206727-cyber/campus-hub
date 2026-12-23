@@ -43,6 +43,16 @@
 > - **管理员后台可见真实发布者**：`GET /api/admin/items` 与运营概览最近内容始终返回真实发布者，匿名条目附带 `anonymous` 标记与发布者学号工号 / 身份（`ownerStudentId` / `ownerIdentity` / `ownerIdentityLabel`），后台内容审核列表显示「匿名发布」徽标 + 实际发布者，且支持按真实姓名搜索；前台页面（游客 / 普通用户视角）不泄露真实姓名
 > - 测试数更新为 **251 项接口测试**（新增改名审批全流程、审核冲突回退、匿名发布隐藏与后台可见等用例）与 **55 项端到端测试**；Vue 3 进阶版（`advanced/`）发布弹窗与详情页同步匿名发布并重新构建 `dist/`
 
+> **v7.1 更新（安全加固 + 编辑能力 + 运维配置）**
+> - **匿名防反查**：公开 `GET /api/items?ownerId=` 仅发布者本人与管理员能查到匿名条目，游客与其他用户查询自动排除匿名内容（`anonymous = 0`），堵住通过用户 id 反查匿名作者的漏洞
+> - **删除用户释放名单名额**：超级管理员删除用户时同步清空 `roster.used_by / used_at`，原姓名 + 学号 / 工号可重新注册，名单行也可正常删除
+> - **通用频率限制**：`POST /api/feedback`（IP，15 次 / 10 分钟）、`POST /api/items/:id/messages`（IP + 用户，40 次 / 10 分钟）、`POST /api/auth/register`（IP，20 次 / 10 分钟）超限返回 `429 TOO_MANY_REQUESTS` 并带 `Retry-After`；与登录失败限流互相独立
+> - **发布者编辑已发布内容**：详情页为发布者新增「编辑内容」按钮，可修改标题 / 描述 / 地点 / 闲置标价 / 悬赏酬劳（仅待认领 / 待接单状态可改）以及**匿名开关**（匿名 ↔ 实名随时切换）；在线走 `PATCH /api/items/:id`，离线走本地编辑，`Store` 新增 `editItem`
+> - **后台细节**：内容审核新增「只看匿名发布」筛选（`GET /api/admin/items?anonymous=1`）；侧栏「改名审批」显示待审核数量徽标并随审核实时更新
+> - **在线同步分页拉全**：`Store.syncFromServer` 按 `total` 分页拉取全部条目（最多 10 页 / 2000 条），不再受单次 200 条上限限制
+> - **生产与运维**：`NODE_ENV=production` 且未设置 `JWT_SECRET` 时拒绝启动；新增 `npm run backup`（`VACUUM INTO` 在线备份到 `backend/data/backups/`）；新增 GitHub Actions CI（`.github/workflows/ci.yml` 自动跑接口测试）
+> - 测试数更新为 **272 项接口测试** 与 **64 项端到端测试**（新增编辑内容 / 匿名切换、后台只看匿名与徽标、限流等用例）
+
 ---
 
 ## 一、运行方式

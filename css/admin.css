@@ -87,6 +87,22 @@
 .admin-nav button:hover { background: rgba(246, 241, 232, .08); color: #fff; }
 .admin-nav button.is-active { background: rgba(170, 218, 157, .16); color: #fff; }
 .admin-nav button.is-active::after { background: var(--sage); }
+/* 待办数量徽标（如「改名审批」待审核数）：沿用侧栏品牌色，紧贴右侧指示点 */
+.admin-nav .nav-badge {
+  display: inline-block;
+  margin-left: auto;
+  margin-right: 8px;
+  min-width: 20px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--sage);
+  color: var(--indigo);
+  font-size: .68rem;
+  font-weight: 700;
+  line-height: 1.6;
+  text-align: center;
+  letter-spacing: 0;
+}
 
 .admin-side-foot {
   margin-top: auto;
@@ -319,6 +335,32 @@
   min-width: 0;
 }
 .admin-toolbar input { flex: 1 1 200px; }
+/* 筛选栏内的复选行：覆盖上面工具栏 input 的拉伸与输入框外观 */
+.admin-toolbar .check-line {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  font-size: .84rem;
+  color: var(--text);
+  white-space: nowrap;
+  user-select: none;
+}
+.admin-toolbar .check-line input[type="checkbox"] {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border-radius: 3px;
+  accent-color: var(--indigo);
+  cursor: pointer;
+}
+.admin-toolbar .check-line input[type="checkbox"]:focus-visible {
+  outline: 2px solid var(--indigo);
+  outline-offset: 2px;
+}
 .admin-toolbar input:focus, .admin-toolbar select:focus, .admin-field input:focus, .admin-field select:focus {
   border-color: var(--indigo);
   box-shadow: 0 0 0 3px rgba(15, 10, 103, .08);

@@ -10,6 +10,7 @@ const { authRequired, requirePerm, isAdmin } = require('../middleware/auth');
 const { TYPES, CATEGORIES, STATUSES, DEFAULT_STATUS, ID_PREFIX, PRICING } = require('../lib/constants');
 const { tx, addLedger, audit } = require('../lib/tx');
 const pricing = require('../lib/pricing');
+const rateLimit = require('../lib/rateLimit');
 
 const router = express.Router();
 
@@ -137,7 +138,16 @@ router.get('/', wrap((req, res) => {
   }
   if (req.query.category) { where.push('category = ?'); params.push(String(req.query.category)); }
   if (req.query.status) { where.push('status = ?'); params.push(String(req.query.status)); }
-  if (req.query.ownerId) { where.push('owner_id = ?'); params.push(String(req.query.ownerId)); }
+  if (req.query.ownerId) {
+    // 防反查：按发布者过滤时，只有发布者本人或管理员可列出其匿名条目；
+    // 游客与其他用户只能看到该发布者的非匿名条目，不能借 ownerId 枚举匿名内容
+    const ownerId = String(req.query.ownerId);
+    if (req.user && (req.user.id === ownerId || isAdmin(req.user))) {
+      where.push('owner_id = ?'); params.push(ownerId);
+    } else {
+      where.push('owner_id = ? AND anonymous = 0'); params.push(ownerId);
+    }
+  }
   if (req.query.q) {
     // 匿名发布的内容不参与「按发布者姓名」搜索，避免通过搜索反查真实发布者
     where.push('(title LIKE ? OR description LIKE ? OR place LIKE ? OR (anonymous = 0 AND owner_name LIKE ?))');
@@ -327,7 +337,11 @@ router.delete('/:id', authRequired, wrap((req, res) => {
 
 /* ------------------------------ 给发布者留言 ------------------------------ */
 
-router.post('/:id/messages', authRequired, wrap((req, res) => {
+// 给发布者留言：同一 IP + 用户 10 分钟最多 40 次（防刷站内消息）
+router.post('/:id/messages',
+  authRequired,
+  rateLimit.limitMiddleware('messages', 40, rateLimit.WINDOW_MS, (req) => rateLimit.ipOf(req) + '|' + (req.user ? req.user.id : 'guest')),
+  wrap((req, res) => {
   const row = getRow(req.params.id);
   const text = cleanText((req.body || {}).text, 300);
   if (text.length < 2) throw new ApiError(400, '留言至少需要 2 个字符', 'EMPTY_MESSAGE');

@@ -8,6 +8,7 @@
     "start": "node --no-warnings src/server.js",
     "dev": "node --no-warnings --watch src/server.js",
     "seed": "node --no-warnings src/seed.js",
+    "backup": "node --no-warnings scripts/backup.js",
     "test": "node --no-warnings test/api.test.js"
   },
   "engines": {

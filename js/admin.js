@@ -18,7 +18,7 @@
     users: { page: 1, limit: 10, q: '', role: '', identity: '', status: '' },
     renames: { status: 'pending' },
     roster: { q: '', kind: '', role: '', status: '' },
-    items: { page: 1, limit: 10, type: '', status: '', q: '' },
+    items: { page: 1, limit: 10, type: '', status: '', q: '', anonymous: false },
     feedback: { status: '' },
     modal: { onOk: null }
   };
@@ -211,7 +211,30 @@
         });
     });
 
+    refreshRenameBadge();
     switchView('overview');
+  }
+
+  /** 侧栏「改名审批」待审核数量徽标：count>0 显示数字，否则恢复纯文字 */
+  function setRenameBadge(count) {
+    var btn = doc.querySelector('#admin-nav button[data-view="renames"]');
+    if (!btn) return;
+    var n = parseInt(count, 10) || 0;
+    if (n > 0) {
+      btn.innerHTML = '改名审批<span class="nav-badge">' + n + '</span>';
+      btn.setAttribute('aria-label', '改名审批，待审核 ' + n + ' 条');
+    } else {
+      btn.textContent = '改名审批';
+      btn.removeAttribute('aria-label');
+    }
+  }
+
+  /** 从运营统计接口刷新待审核改名数量（失败静默忽略，不打扰当前视图） */
+  function refreshRenameBadge() {
+    API.get('/api/admin/stats').then(function (res) {
+      if (!res.ok || !res.data || !res.data.stats || !res.data.stats.renames) return;
+      setRenameBadge(res.data.stats.renames.pending);
+    }).catch(function () { /* 忽略 */ });
   }
 
   function switchView(name) {
@@ -289,6 +312,8 @@
     API.get('/api/admin/stats').then(function (res) {
       if (!res.ok) return renderError(res);
       var s = res.data.stats;
+      // 概览已带 renames.pending，顺手同步侧栏徽标，避免另发请求
+      if (s.renames) setRenameBadge(s.renames.pending);
       var recent = res.data.recent || { items: [], logs: [] };
 
       var html = '<section class="stat-grid">' +
@@ -471,6 +496,7 @@
       var d = res.data;
       var list = d.renames || [];
       var pendingCount = typeof d.pending === 'number' ? d.pending : 0;
+      setRenameBadge(pendingCount);
 
       var tabs = [
         ['pending', '待审核（' + pendingCount + '）'],
@@ -805,6 +831,7 @@
     if (q.type) url += '&type=' + encodeURIComponent(q.type);
     if (q.status) url += '&status=' + encodeURIComponent(q.status);
     if (q.q) url += '&q=' + encodeURIComponent(q.q);
+    if (q.anonymous) url += '&anonymous=1';
 
     API.get(url).then(function (res) {
       if (!res.ok) return renderError(res);
@@ -851,6 +878,7 @@
                 return '<option value="' + esc(s) + '"' + (q.status === s ? ' selected' : '') + '>' + esc(s) + '</option>';
               }).join('') +
             '</select>' +
+            '<label class="check-line"><input type="checkbox" name="anonymous"' + (q.anonymous ? ' checked' : '') + '><span>只看匿名发布</span></label>' +
             '<button type="submit" class="abtn abtn--primary abtn--sm">筛选</button>' +
             '<button type="button" class="abtn abtn--ghost abtn--sm" data-act="reset-items">重置</button>' +
           '</form>' +
@@ -1010,7 +1038,7 @@
     }
 
     if (act === 'reset-items') {
-      state.items = { page: 1, limit: 10, type: '', status: '', q: '' };
+      state.items = { page: 1, limit: 10, type: '', status: '', q: '', anonymous: false };
       loadItems();
       return;
     }
@@ -1161,6 +1189,7 @@
       e.preventDefault();
       state.items.q = form.elements.q.value.trim();
       state.items.status = form.elements.status.value;
+      state.items.anonymous = !!(form.elements.anonymous && form.elements.anonymous.checked);
       state.items.page = 1;
       loadItems();
       return;

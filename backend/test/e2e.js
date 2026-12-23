@@ -174,7 +174,17 @@ function bearer(token) {
       return { exists: !!b, text: b ? b.textContent.trim() : '', views: views };
     });
     check('侧栏在「用户管理」后新增「改名审批」入口',
-      navInfo.exists && navInfo.text === '改名审批' && navInfo.views.indexOf('renames') === navInfo.views.indexOf('users') + 1, navInfo);
+      navInfo.exists && navInfo.text.indexOf('改名审批') === 0 && navInfo.views.indexOf('renames') === navInfo.views.indexOf('users') + 1, navInfo);
+
+    // 侧栏「改名审批」待审核数量徽标：与 /api/admin/renames 的 pending 一致
+    const renamesPendingBeforeRes = await apiJson('/api/admin/renames', { headers: bearer(adminToken) });
+    const pendingBefore = renamesPendingBeforeRes.body && renamesPendingBeforeRes.body.data ? renamesPendingBeforeRes.body.data.pending : -1;
+    const badgeBefore = await p2.page.evaluate(() => {
+      const b = document.querySelector('#admin-nav button[data-view="renames"] .nav-badge');
+      return b ? b.textContent.trim() : '';
+    });
+    check('侧栏「改名审批」显示待审核数量徽标（与接口 pending 一致）',
+      pendingBefore >= 1 && badgeBefore === String(pendingBefore), { pendingBefore, badgeBefore });
 
     await p2.page.click('#admin-nav button[data-view="renames"]');
     await p2.page.waitForFunction(() => {
@@ -235,12 +245,21 @@ function bearer(token) {
       toast: document.getElementById('admin-toast').textContent,
       text: document.getElementById('admin-view').innerText,
       rows: Array.prototype.map.call(document.querySelectorAll('.admin-table tbody tr'), function (tr) { return tr.innerText; }),
-      pendingTab: (document.querySelector('[data-act="rename-status"][data-status="pending"]') || {}).textContent || ''
+      pendingTab: (document.querySelector('[data-act="rename-status"][data-status="pending"]') || {}).textContent || '',
+      badge: (function () {
+        const b = document.querySelector('#admin-nav button[data-view="renames"] .nav-badge');
+        return b ? b.textContent.trim() : '';
+      })()
     }));
     check('拒绝改名后提示「已拒绝该改名申请」并刷新待审核列表',
       afterReject.toast.indexOf('已拒绝该改名申请') !== -1 &&
       afterReject.text.indexOf('林知夏E2E') === -1 && /^待审核（\d+）$/.test(afterReject.pendingTab.trim()),
       { toast: afterReject.toast, pendingTab: afterReject.pendingTab.trim(), rows: afterReject.rows.length });
+    const renamesPendingAfterRes = await apiJson('/api/admin/renames', { headers: bearer(adminToken) });
+    const pendingAfter = renamesPendingAfterRes.body && renamesPendingAfterRes.body.data ? renamesPendingAfterRes.body.data.pending : -1;
+    check('拒绝改名后侧栏「改名审批」徽标数量同步更新',
+      pendingAfter === pendingBefore - 1 && afterReject.badge === (pendingAfter > 0 ? String(pendingAfter) : ''),
+      { pendingBefore, pendingAfter, badge: afterReject.badge });
 
     // 已拒绝筛选：审核人 / 备注 / 状态 / 操作列为 —
     await p2.page.click('[data-act="rename-status"][data-status="rejected"]');
@@ -364,6 +383,45 @@ function bearer(token) {
       anonRow.head.indexOf('发布者（含真实身份）') !== -1 && anonRow.note.indexOf('仅管理后台可见真实发布者') !== -1,
       { head: anonRow.head, note: anonRow.note });
     await shot(p3.page, 'admin-items.png');
+
+    // 内容审核：只看匿名发布筛选
+    const anonFilterUi = await p3.page.evaluate(() => {
+      const cb = document.querySelector('#item-filter input[name="anonymous"]');
+      const rows = Array.prototype.slice.call(document.querySelectorAll('.admin-table tbody tr'));
+      const hit = rows.filter(function (tr) { return tr.innerText.indexOf('匿名发布') === -1; })[0];
+      return {
+        exists: !!cb,
+        type: cb ? cb.type : '',
+        label: cb && cb.closest('label') ? cb.closest('label').innerText.trim() : '',
+        nonAnonId: hit ? (((hit.querySelector('.cell-id') || {}).textContent) || '').trim() : ''
+      };
+    });
+    check('内容审核：筛选栏提供「只看匿名发布」勾选项',
+      anonFilterUi.exists && anonFilterUi.type === 'checkbox' && anonFilterUi.label.indexOf('只看匿名发布') !== -1, anonFilterUi);
+    await p3.page.click('#item-filter input[name="anonymous"]');
+    await p3.page.click('#item-filter button[type="submit"]');
+    await p3.page.waitForFunction(() => {
+      const rows = Array.prototype.slice.call(document.querySelectorAll('.admin-table tbody tr'));
+      return rows.length >= 1 && rows.every(function (tr) { return tr.innerText.indexOf('匿名发布') !== -1; }) &&
+        document.getElementById('admin-view').innerText.indexOf('E2E 匿名测试') !== -1;
+    }, { timeout: 8000 }).catch(() => null);
+    await sleep(500);
+    const anonOnly = await p3.page.evaluate(() => {
+      const rows = Array.prototype.slice.call(document.querySelectorAll('.admin-table tbody tr'));
+      return {
+        count: rows.length,
+        rows: rows.map(function (tr) { return tr.innerText; }),
+        ids: rows.map(function (tr) { return (((tr.querySelector('.cell-id') || {}).textContent) || '').trim(); }),
+        checked: !!(document.querySelector('#item-filter input[name="anonymous"]') || {}).checked
+      };
+    });
+    check('内容审核：勾选「只看匿名发布」后仅展示匿名条目（含 E2E 匿名测试，不含非匿名条目）',
+      anonOnly.checked === true && anonOnly.count >= 1 &&
+      anonOnly.rows.every(function (r) { return r.indexOf('匿名发布') !== -1; }) &&
+      anonOnly.rows.some(function (r) { return r.indexOf('E2E 匿名测试') !== -1; }) &&
+      (!anonFilterUi.nonAnonId || anonOnly.ids.indexOf(anonFilterUi.nonAnonId) === -1),
+      { count: anonOnly.count, nonAnonId: anonFilterUi.nonAnonId, rows: anonOnly.rows.map(function (r) { return r.slice(0, 60); }) });
+    await shot(p3.page, 'admin-items-anonymous.png');
 
     await p3.page.click('#admin-nav button[data-view="feedback"]');
     await p3.page.waitForSelector('.fb-card', { timeout: 8000 });
@@ -513,6 +571,79 @@ function bearer(token) {
       return j && j.data ? j.data.total : -1;
     });
     check('新发布条目已真正写入后端数据库', dbHit === 1, dbHit);
+
+    // 发布者编辑已发布内容（含匿名开关）
+    const editEntry = await p4.page.evaluate(() => {
+      const btn = document.querySelector('#detail-actions [data-act="edit"]');
+      return { exists: !!btn, text: btn ? btn.textContent.trim() : '' };
+    });
+    check('详情页发布者可见「编辑内容」按钮', editEntry.exists && editEntry.text === '编辑内容', editEntry);
+    await p4.page.click('#detail-actions [data-act="edit"]');
+    await p4.page.waitForSelector('.modal-root #form-edit', { timeout: 5000 });
+    const editForm = await p4.page.evaluate(() => {
+      const f = document.querySelector('#form-edit');
+      const anon = f.querySelector('input[name="anonymous"]');
+      const reward = f.querySelector('input[name="reward"]');
+      const titleEl = f.querySelector('input[name="title"]');
+      const descEl = f.querySelector('textarea[name="desc"]');
+      const placeEl = f.querySelector('input[name="place"]');
+      return {
+        title: titleEl ? titleEl.value : '',
+        desc: descEl ? descEl.value : '',
+        place: placeEl ? placeEl.value : '',
+        anonType: anon ? anon.type : '',
+        anonChecked: anon ? anon.checked : null,
+        anonLabel: anon && anon.closest('label') ? anon.closest('label').innerText : '',
+        rewardExists: !!reward,
+        rewardDisabled: reward ? reward.disabled : null,
+        confirmText: (document.querySelector('.modal-root [data-confirm]') || {}).textContent || ''
+      };
+    });
+    check('编辑弹窗：回填标题 / 描述 / 地点 / 悬赏，匿名勾选默认未勾选',
+      editForm.title.indexOf('E2E 测试') !== -1 && editForm.desc.length >= 5 && editForm.place.length >= 1 &&
+      editForm.anonType === 'checkbox' && editForm.anonChecked === false &&
+      editForm.anonLabel.indexOf('匿名发布') !== -1 && editForm.anonLabel.indexOf('管理员') !== -1 &&
+      editForm.rewardExists === true && editForm.rewardDisabled === false &&
+      editForm.confirmText.trim() === '保存修改', editForm);
+    await p4.page.evaluate(() => {
+      const ta = document.querySelector('#form-edit textarea[name="desc"]');
+      ta.value = ta.value + '（E2E 已编辑）';
+    });
+    await p4.page.click('.modal-root [data-confirm]');
+    await sleep(2600);
+    const editedId = await p4.page.evaluate(() => new URLSearchParams(location.search).get('id') || '');
+    const editedApi = await apiJson('/api/items/' + encodeURIComponent(editedId));
+    const editedItem = editedApi.body && editedApi.body.data ? editedApi.body.data.item : null;
+    const editedPageText = await p4.page.evaluate(() => document.body.innerText);
+    check('编辑已发布内容：保存后刷新详情并写入后端（描述含「E2E 已编辑」）',
+      !!editedItem && String(editedItem.desc || '').indexOf('E2E 已编辑') !== -1 &&
+      editedPageText.indexOf('E2E 已编辑') !== -1,
+      { desc: editedItem ? editedItem.desc : editedApi, id: editedId });
+
+    // 编辑为匿名发布：发布者本人仍可见编辑按钮，游客视角隐藏真实发布者
+    await p4.page.click('#detail-actions [data-act="edit"]');
+    await p4.page.waitForSelector('.modal-root #form-edit', { timeout: 5000 });
+    await p4.page.click('#form-edit input[name="anonymous"]');
+    const anonCheckedNow = await p4.page.evaluate(() => !!document.querySelector('#form-edit input[name="anonymous"]').checked);
+    await p4.page.click('.modal-root [data-confirm]');
+    await sleep(2600);
+    const anonEditedApi = await apiJson('/api/items/' + encodeURIComponent(editedId));
+    const anonEditedItem = anonEditedApi.body && anonEditedApi.body.data ? anonEditedApi.body.data.item : null;
+    const ownerStillCanEdit = await p4.page.evaluate(() => !!document.querySelector('#detail-actions [data-act="edit"]'));
+    check('编辑为匿名发布：后端 anonymous=true，发布者本人仍可见「编辑内容」',
+      anonCheckedNow === true && !!anonEditedItem && anonEditedItem.anonymous === true && ownerStillCanEdit === true,
+      { anonCheckedNow, anonymous: anonEditedItem ? anonEditedItem.anonymous : null, ownerStillCanEdit });
+    await go(p1.page, BASE + '/detail.html?type=lost&id=' + encodeURIComponent(editedId), 2600);
+    const guestEditedView = await p1.page.evaluate(() => {
+      const text = document.body.innerText;
+      return {
+        masked: text.indexOf('匿名同学') !== -1,
+        leaked: text.indexOf('林知夏') !== -1,
+        hasEdit: !!document.querySelector('#detail-actions [data-act="edit"]')
+      };
+    });
+    check('匿名化后的条目对游客隐藏真实发布者且不提供编辑入口',
+      guestEditedView.masked && !guestEditedView.leaked && guestEditedView.hasEdit === false, guestEditedView);
 
     // 在线接单（E01 若已被历史运行接单，则只校验状态，保证套件可重复运行）
     const e01Before = await apiJson('/api/items/E01');

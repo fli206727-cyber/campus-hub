@@ -215,6 +215,27 @@
     return changed;
   }
 
+  /**
+   * 编辑已发布内容（标题 / 描述 / 地点 / 价格或悬赏 / 匿名开关等）
+   * 在线走 PATCH /api/items/:id（本人或管理员），离线直接合并写回本地列表。
+   * @returns Promise<{ok:boolean, item?:object, message?:string, code?:string}>
+   */
+  function editItem(type, id, patch) {
+    return ensureReady().then(function (online) {
+      if (!online) {
+        updateItem(type, id, patch);
+        return { ok: true, item: getItem(type, id), message: '已保存' };
+      }
+      return api().patch('/api/items/' + encodeURIComponent(id), patch).then(function (res) {
+        if (res.status === 0) return { ok: false, message: '无法连接后端服务，请稍后重试' };
+        if (!res.ok) return { ok: false, code: res.code || '', message: res.message || '保存失败' };
+        var item = res.data && res.data.item;
+        if (item) applyServerItem(item);
+        return { ok: true, item: item, message: res.message || '已保存' };
+      });
+    });
+  }
+
   /** 用服务端返回的条目覆盖本地缓存（按 type 归入对应列表） */
   function applyServerItem(item) {
     if (!item || !item.type) return;
@@ -324,16 +345,38 @@
   }
 
   /**
+   * 分页拉取全部条目：每页 200 条，按 total 继续翻页，最多 10 页 / 2000 条
+   * @returns Promise<Array|null> 失败（首页未取到）返回 null
+   */
+  function fetchAllItems() {
+    var PAGE_LIMIT = 200;
+    var MAX_PAGES = 10;
+    var collected = [];
+    function fetchPage(page) {
+      return api().get('/api/items?limit=' + PAGE_LIMIT + '&page=' + page).then(function (res) {
+        if (!res.ok || !res.data || !res.data.items) return page === 1 ? null : collected;
+        collected = collected.concat(res.data.items);
+        var total = Number(res.data.total) || 0;
+        if (res.data.items.length > 0 && collected.length < total && page < MAX_PAGES) {
+          return fetchPage(page + 1);
+        }
+        return collected;
+      });
+    }
+    return fetchPage(1);
+  }
+
+  /**
    * 从后端拉取最新数据写入本地缓存；若本地显示的数据与后端不一致则刷新页面一次
    * @returns Promise<boolean>
    */
   function syncFromServer() {
     if (!isOnline()) return Promise.resolve(false);
     var before = signature();
-    var jobs = [api().get('/api/items?limit=200').then(function (res) {
-      if (!res.ok || !res.data || !res.data.items) return;
+    var jobs = [fetchAllItems().then(function (items) {
+      if (!items) return;
       var groups = { lost: [], errand: [], idle: [] };
-      res.data.items.forEach(function (it) {
+      items.forEach(function (it) {
         if (groups[it.type]) groups[it.type].push(it);
       });
       write(KEYS.lost, groups.lost);
@@ -770,7 +813,7 @@
   global.CampusStore = {
     KEYS: KEYS, init: init,
     getList: getList, saveList: saveList, getItem: getItem,
-    updateItem: updateItem, addItem: addItem, publish: publish, action: action,
+    updateItem: updateItem, editItem: editItem, addItem: addItem, publish: publish, action: action,
     applyServerItem: applyServerItem,
     currentUser: currentUser, login: login, register: register, logout: logout,
     changePassword: changePassword, requestRename: requestRename, renameRequests: renameRequests, ownerLabel: ownerLabel,
