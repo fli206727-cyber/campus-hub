@@ -548,3 +548,35 @@
 @media (prefers-reduced-motion: reduce) {
   .abtn, .admin-nav button, .admin-toast { transition: none; }
 }
+
+/* ------------------------------ 近 7 日趋势图 ------------------------------ */
+.admin-trend { margin-bottom: 20px; }
+.trend-legend { display: flex; flex-wrap: wrap; gap: 14px; margin-bottom: 12px; font-size: .76rem; color: var(--muted); }
+.trend-legend-item { display: inline-flex; align-items: center; gap: 5px; }
+.trend-dot { width: 9px; height: 9px; border-radius: 2px; display: inline-block; }
+.trend-dot--items, .trend-bar--items { background: var(--indigo); }
+.trend-dot--users, .trend-bar--users { background: var(--teal); }
+.trend-dot--feedback, .trend-bar--feedback { background: var(--gold); }
+.trend-dot--ratings, .trend-bar--ratings { background: var(--success); }
+.trend-chart {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 10px;
+  align-items: end;
+  padding: 10px 0 4px;
+  border-bottom: 1px solid var(--line);
+}
+.trend-col { display: flex; flex-direction: column; align-items: center; gap: 6px; min-width: 0; }
+.trend-bars { height: 116px; display: flex; align-items: flex-end; gap: 3px; }
+.trend-bar { width: 10px; border-radius: 3px 3px 0 0; display: block; transition: filter .15s; }
+.trend-bar:hover { filter: brightness(1.15); }
+.trend-label { font-size: .72rem; font-weight: 600; color: var(--heading); }
+.trend-nums { font-size: .64rem; color: var(--faint); text-align: center; line-height: 1.4; }
+
+/* 日期筛选输入框（覆盖 .admin-toolbar input 的拉伸） */
+.admin-toolbar input[type="date"], .admin-field input[type="date"] { flex: 0 0 auto; width: auto; }
+@media (max-width: 720px) {
+  .trend-chart { gap: 4px; }
+  .trend-bar { width: 6px; }
+  .trend-nums { display: none; }
+}

@@ -39,6 +39,7 @@
         <button type="button" data-view="renames">改名审批</button>
         <button type="button" data-view="roster">注册名单</button>
         <button type="button" data-view="items">内容审核</button>
+        <button type="button" data-view="ratings">评价管理</button>
         <button type="button" data-view="feedback">反馈处理</button>
         <button type="button" data-view="logs">操作日志</button>
         <button type="button" data-view="roles">权限说明</button>
@@ -73,11 +74,11 @@
   </div>
 
   <!-- 轻量弹窗：积分调整等需要输入的二次操作 -->
-  <div class="admin-modal" id="admin-modal" hidden>
-    <div class="admin-modal-card" role="dialog" aria-modal="true" aria-labelledby="admin-modal-title">
+  <div class="admin-modal" id="admin-modal" hidden role="dialog" aria-modal="true" aria-labelledby="admin-modal-title" aria-label="后台操作弹窗">
+    <div class="admin-modal-card">
       <h2 id="admin-modal-title">操作</h2>
       <div id="admin-modal-body"></div>
-      <p class="admin-modal-error" id="admin-modal-error"></p>
+      <p class="admin-modal-error" id="admin-modal-error" aria-live="polite"></p>
       <div class="admin-modal-actions">
         <button type="button" class="abtn abtn--ghost" id="admin-modal-cancel">取消</button>
         <button type="button" class="abtn abtn--primary" id="admin-modal-ok">确认</button>

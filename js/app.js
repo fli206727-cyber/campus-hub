@@ -51,7 +51,10 @@
     if (!wrap) return;
     var box = wrap.closest('.field');
     var tip = box ? qs('.field-error', box) : null;
-    if (tip) tip.textContent = message;
+    if (tip) {
+      tip.setAttribute('aria-live', 'polite');
+      tip.textContent = message;
+    }
     if (box) box.classList.add('has-error');
   }
   function requireFields(form, names) {
@@ -79,9 +82,15 @@
       return '<option value="' + escape(p) + '"></option>';
     }).join('') + '</datalist>';
   }
-  /** 取图片选择器的最终图：拍照优先，其次选中图，最后回退默认 */
+  /** 取图片选择器的最终图：上传失败返回 null 阻止提交；否则拍照/上传 URL 优先，其次选中图，最后回退默认 */
   function pickedImage(root, name, fallbackKey) {
+    if (UI.pickerError && UI.pickerError(root, name)) return null;
     return UI.pickerValue(root, name) || Data.images[fallbackKey] || '';
+  }
+  function imageUploadFailed(image) {
+    if (image !== null) return false;
+    UI.toast('图片上传失败，未提交表单，请重新选择或换一张', 'error');
+    return true;
   }
   function truncate(text, n) {
     var s = String(text || '');
@@ -443,11 +452,13 @@
         if (!requireFields(form, ['title', 'place', 'desc', 'question', 'answer'])) {
           UI.toast('请把必填项补充完整', 'warn'); return false;
         }
+        var image = pickedImage(root, 'image', 'card');
+        if (imageUploadFailed(image)) return false;
         var u = user();
         Store.publish('lost', {
           kind: val(form, 'kind'), category: val(form, 'category'), title: val(form, 'title'),
           place: val(form, 'place'), reward: Number(val(form, 'reward')) || 0,
-          desc: val(form, 'desc'), image: pickedImage(root, 'image', 'card'),
+          desc: val(form, 'desc'), image: image,
           date: val(form, 'date') || new Date().toISOString().slice(0, 10),
           question: val(form, 'question'), answer: val(form, 'answer'),
           tags: ['新发布', val(form, 'category')],
@@ -516,6 +527,8 @@
       onConfirm: function (root) {
         var form = qs('#form-errand', root);
         if (!requireFields(form, ['title', 'place', 'desc'])) { UI.toast('请把必填项补充完整', 'warn'); return false; }
+        var image = pickedImage(root, 'image', 'parcel');
+        if (imageUploadFailed(image)) return false;
         var u = user();
         var doorstep = form.elements.doorstep && form.elements.doorstep.checked;
         var placeText = val(form, 'place') + (doorstep ? ' · 送上门' : '');
@@ -524,8 +537,8 @@
           title: val(form, 'title'), category: val(form, 'category'), place: placeText,
           reward: Number(val(form, 'reward')) || 10, deadlineHours: hours,
           deadline: new Date(Date.now() + hours * 3600000).toISOString(),
-          desc: val(form, 'desc'), image: pickedImage(root, 'image', 'parcel'),
-          tags: ['新发布', val(form, 'category')], credit: u.credit || 5,
+          desc: val(form, 'desc'), image: image,
+          tags: ['新发布', val(form, 'category')], credit: (typeof u.credit === 'number' ? u.credit : 5),
           anonymous: !!(form.elements.anonymous && form.elements.anonymous.checked),
           owner: u.username, ownerId: u.id
         }).then(function (res) {
@@ -616,14 +629,16 @@
       onConfirm: function (root) {
         var form = qs('#form-idle', root);
         if (!requireFields(form, ['title', 'place', 'desc'])) { UI.toast('请把必填项补充完整', 'warn'); return false; }
+        var image = pickedImage(root, 'image', 'book');
+        if (imageUploadFailed(image)) return false;
         var u = user();
         Store.publish('idle', {
           title: val(form, 'title'), category: val(form, 'category'), place: val(form, 'place'),
           price: Number(val(form, 'price')) || 1, deduct: Number(val(form, 'deduct')) || 0.5,
-          desc: val(form, 'desc'), image: pickedImage(root, 'image', 'book'),
+          desc: val(form, 'desc'), image: image,
           tags: ['新上架', val(form, 'category')],
           anonymous: !!(form.elements.anonymous && form.elements.anonymous.checked),
-          owner: u.username, ownerId: u.id, credit: u.credit || 5
+          owner: u.username, ownerId: u.id, credit: (typeof u.credit === 'number' ? u.credit : 5)
         }).then(function (res) {
           if (!res.ok) { UI.toast(res.message || '发布失败，请稍后重试', 'error'); return; }
           UI.toast('旧物已上架，等待有缘人');
@@ -685,6 +700,11 @@
           '</div></section>' +
           (item.question ? '<section class="detail-section note-section"><h2>认领提示</h2><p>发布者留了一道小问题，答对才算是真正的主人：</p><blockquote>' + escape(item.question) + '</blockquote></section>' : '') +
           (item.claimPhoto ? '<section class="detail-section"><h2>认领凭证</h2>' + UI.media(item.claimPhoto, '认领凭证照片', 'media--detail') + '</section>' : '') +
+          '<section class="detail-section" id="detail-messages" aria-label="留言互动">' +
+            '<div class="section-head"><div><h2>留言互动</h2><p>向发布者提问，或回复其他同学的留言。</p></div>' +
+              '<button type="button" class="btn btn--ghost btn--sm" data-act="message" aria-label="写一条留言">写留言</button></div>' +
+            '<div class="detail-msg-list" id="detail-message-list" aria-live="polite">正在加载留言…</div>' +
+          '</section>' +
         '</div>' +
         '<aside class="detail-aside">' +
           '<div class="aside-card">' +
@@ -705,6 +725,20 @@
 
     renderActions(type, item);
     timers.push(global.setInterval(refreshCountdowns, 1000));
+
+    var msgHost = byId('detail-messages');
+    if (msgHost) {
+      msgHost.addEventListener('click', function (e) {
+        var btn = e.target.closest('[data-act="message"], [data-msg-reply]');
+        if (!btn) return;
+        var reply = btn.hasAttribute('data-msg-reply')
+          ? { parentId: btn.getAttribute('data-msg-reply'), replyToName: btn.getAttribute('data-reply-to') || '同学' }
+          : null;
+        if (!Store.requireAuth(reply ? '回复留言' : '发表留言')) return;
+        openMessage(item, reply);
+      });
+    }
+    loadDetailMessages(item);
 
     var related = Store.getList(type).filter(function (x) { return x.id !== item.id; }).slice(0, 3);
     var relatedHost = byId('related-grid');
@@ -747,6 +781,16 @@
     if (u && (item.ownerId === u.id || item.owner === u.username)) {
       html += '<button class="btn btn--ghost btn--full" data-act="edit">编辑内容</button>';
     }
+    // 终态条目参与者可评价对方；已评价则展示自己的评分
+    var rateCtx = ratingContext(type, item);
+    if (rateCtx) {
+      if (item.myRating && item.myRating.score) {
+        html += '<button type="button" class="btn btn--quiet btn--full" disabled>已评价（' + escape(item.myRating.score) + ' 星）</button>';
+        if (item.myRating.comment) html += '<p class="aside-note">我的评语：' + escape(item.myRating.comment) + '</p>';
+      } else {
+        html += '<button class="btn btn--primary btn--full" data-act="rate" aria-label="评价 ' + escape(rateCtx.targetName) + '">评价对方</button>';
+      }
+    }
     if (!u) html += '<p class="aside-note">登录后可认领、接单、收藏与购买。</p>';
     host.innerHTML = html;
 
@@ -767,8 +811,117 @@
         case 'contact': contactOwner(item); break;
         case 'shelf': toggleShelf(item); break;
         case 'edit': openEditItem(type, item); break;
+        case 'rate': openRating(item, ratingContext(type, item)); break;
       }
     };
+  }
+
+  var TERMINAL_STATUS = { lost: '已归还', errand: '已完成', idle: '已售' };
+  /** 终态条目且当前登录用户是参与者时，返回可评价对象信息 */
+  function ratingContext(type, item) {
+    var u = user();
+    if (!u || item.status !== TERMINAL_STATUS[type]) return null;
+    var owner = (item.ownerId && String(item.ownerId) === String(u.id)) || item.owner === u.username;
+    var otherId = type === 'lost' ? item.claimedById : (type === 'errand' ? item.acceptedById : item.buyerId);
+    var other = otherId && String(otherId) === String(u.id);
+    if (!owner && !other) return null;
+    var targetName = owner
+      ? (type === 'lost' ? (item.claimedBy || '认领者') : type === 'errand' ? (item.acceptedBy || '接单者') : (item.buyer || '买家'))
+      : (Store.ownerLabel(item) || '发布者');
+    return { targetName: targetName };
+  }
+
+  /** 渲染条目留言串（支持父子回复与「回复 XXX：」前缀） */
+  function loadDetailMessages(item) {
+    var host = byId('detail-message-list');
+    if (!host) return;
+    function render(list) {
+      if (!list.length) { host.innerHTML = '<p class="aside-note">还没有留言，来问第一个问题吧。</p>'; return; }
+      var rows = list.slice().sort(function (a, b) {
+        return new Date(a.createdAt || a.date || 0).getTime() - new Date(b.createdAt || b.date || 0).getTime();
+      });
+      host.innerHTML = rows.map(function (m) {
+        var replyTo = m.replyToName || m.parentSenderName || '';
+        var isReply = !!(m.parentId || replyTo);
+        var sender = m.senderName || m.from || '同学';
+        if (item.anonymous && item.ownerId && m.senderId && String(m.senderId) === String(item.ownerId)) sender = '匿名同学';
+        var text = String(m.text || m.body || '');
+        var rawPrefix = (m.senderName || m.from || '') + '：';
+        var prefix = sender + '：';
+        if (rawPrefix.length > 1 && text.indexOf(rawPrefix) === 0) text = text.slice(rawPrefix.length);
+        else if (text.indexOf(prefix) === 0) text = text.slice(prefix.length);
+        else if (!m.text && m.body) text = text.replace(/^[^：]{1,20}：/, '');
+        return '<article class="detail-msg' + (isReply ? ' is-reply' : '') + '" data-msg-id="' + escape(m.id) + '">' +
+          '<div class="detail-msg-head"><strong>' + escape(sender) + '</strong>' +
+            (isReply ? '<span class="detail-msg-replyto">回复 ' + escape(replyTo || '同学') + '：</span>' : '') +
+            '<time>' + UI.formatDate(m.createdAt || m.date) + '</time></div>' +
+          '<p>' + escape(text) + '</p>' +
+          '<button type="button" class="btn btn--ghost btn--sm" data-msg-reply="' + escape(m.id) + '" data-reply-to="' + escape(sender) + '" aria-label="回复 ' + escape(sender) + '">回复</button>' +
+        '</article>';
+      }).join('');
+    }
+    // 等待在线探测完成再决定走接口还是本地缓存，避免首屏 detect 未结束误判离线
+    Store.ensureReady().then(function (online) {
+      if (online && global.CampusAPI && global.CampusAPI.get) {
+        global.CampusAPI.get('/api/messages?itemId=' + encodeURIComponent(item.id)).then(function (res) {
+          var list = (res.ok && res.data && (res.data.messages || res.data.items)) || [];
+          list = list.filter(function (m) { return !m.itemId || String(m.itemId) === String(item.id); });
+          // 合并本地刚发出的留言 / 回复（仅当后端未返回，按内容去重避免同一条展示两次）
+          function msgKey(m) {
+            var t = String(m.text || m.body || '');
+            if (!m.text) {
+              var rawPrefix = (m.senderName || m.from || '') + '：';
+              if (rawPrefix.length > 1 && t.indexOf(rawPrefix) === 0) t = t.slice(rawPrefix.length);
+              else t = t.replace(/^[^：]{1,20}：/, '');
+            }
+            return [m.senderName || m.from || '', t, String(m.parentId || '')].join('|');
+          }
+          var keys = {};
+          list.forEach(function (m) { keys[msgKey(m)] = true; });
+          Store.itemMessages(item.id).forEach(function (local) {
+            var k = msgKey(local);
+            if (!keys[k]) { keys[k] = true; list.push(local); }
+          });
+          render(list);
+        });
+      } else {
+        render(Store.itemMessages(item.id));
+      }
+    });
+  }
+
+  /** 终态条目信用评价弹窗（1–5 星 + 评语 ≤200 字） */
+  function openRating(item, ctx) {
+    var starsHtml = '';
+    for (var i = 1; i <= 5; i += 1) {
+      starsHtml += '<label class="star-option" title="' + i + ' 星">' +
+        '<input type="radio" name="score" value="' + i + '"' + (i === 5 ? ' checked' : '') + '>' +
+        '<span aria-hidden="true">★</span><span class="sr-only">' + i + ' 星</span></label>';
+    }
+    UI.openModal({
+      title: '评价 ' + ((ctx && ctx.targetName) || '对方'),
+      subtitle: '你的信用评价会帮助更多同学放心交易。',
+      eyebrow: 'CREDIT REVIEW',
+      confirmText: '提交评价',
+      body: '<form id="form-rating" class="form-stack" novalidate>' +
+        '<div class="field"><span>评分（1–5 星）</span><div class="star-picker" role="radiogroup" aria-label="评分，1 到 5 星">' + starsHtml + '</div></div>' +
+        '<label class="field"><span>评语（可选，最多 200 字）</span><textarea name="comment" rows="3" maxlength="200" placeholder="守时、沟通顺畅、物品与描述一致…"></textarea></label>' +
+        '<p class="field-error form-error" id="rating-error" aria-live="polite"></p></form>',
+      onConfirm: function (root) {
+        var form = qs('#form-rating', root);
+        var score = Number(val(form, 'score'));
+        if (!isFinite(score) || score < 1 || score > 5) {
+          qs('#rating-error', root).textContent = '请选择 1–5 星评分';
+          return false;
+        }
+        return Store.rateItem(item.id, score, val(form, 'comment')).then(function (res) {
+          if (!res.ok) { UI.toast(res.message || '评价提交失败', 'error'); return false; }
+          UI.toast('评价已提交，感谢你的反馈');
+          global.setTimeout(function () { global.location.reload(); }, 450);
+          return true;
+        });
+      }
+    });
   }
 
   /** 发布者编辑已发布内容：标题 / 描述 / 地点 / 价格或悬赏 / 匿名开关 */
@@ -818,6 +971,7 @@
           '<label class="field field--wide"><span>详细描述</span><textarea name="desc" rows="4" maxlength="800">' + escape(item.desc || '') + '</textarea></label>' +
           '<label class="field"><span>地点</span><input name="place" maxlength="60" value="' + escape(item.place || '') + '"></label>' +
           valueFields +
+          '<div class="field field--wide"><span>照片（可选，拍照 / 上传会替换当前配图）</span>' + UI.imagePicker({ name: 'image', value: item.image }) + '</div>' +
           '<label class="field field--wide"><label class="check-line"><input type="checkbox" name="anonymous"' + (item.anonymous ? ' checked' : '') + '><span>匿名发布（前台不显示真实姓名，管理员后台仍可查看真实发布者）</span></label></label>' +
           '<p class="field-note">' + escape(statusNote) + '</p>' +
         '</form>',
@@ -831,6 +985,8 @@
         if (title.length < 2) { setError(form, 'title', '标题至少需要 2 个字符'); ok = false; }
         if (desc.length < 5) { setError(form, 'desc', '描述至少需要 5 个字符'); ok = false; }
         if (!ok) { UI.toast('请把必填项补充完整', 'warn'); return false; }
+        var image = pickedImage(root, 'image');
+        if (imageUploadFailed(image)) return false;
 
         var patch = {
           title: title,
@@ -838,6 +994,8 @@
           place: place,
           anonymous: !!(form.elements.anonymous && form.elements.anonymous.checked)
         };
+        // 仅当照片确实更换时才提交，避免重发已有的 /uploads/ 路径或旧 dataURL
+        if (image && image !== UI.assetUrl(item.image || '')) patch.image = image;
         if (isIdle) {
           var price = Number(val(form, 'price'));
           if (!isFinite(price) || Math.floor(price) !== price || price < 1 || price > 5000) {
@@ -892,7 +1050,7 @@
         '<label class="field"><span>你的回答</span><input name="answer" placeholder="请准确描述细节"></label>' +
         '<label class="field"><span>联系方式</span><input name="contact" placeholder="手机号 / 微信号，便于联系"></label>' +
         '<div class="field"><span>认领凭证照片（可选）</span>' + UI.imagePicker({ name: 'claimPhoto' }) + '</div>' +
-        '<p class="field-error form-error" id="claim-error"></p></form>',
+        '<p class="field-error form-error" id="claim-error" aria-live="polite"></p></form>',
       onConfirm: function (root) {
         var form = qs('#form-claim', root);
         if (!requireFields(form, ['answer', 'contact'])) return false;
@@ -1069,21 +1227,26 @@
     });
   }
 
-  function openMessage(item) {
+  function openMessage(item, reply) {
+    var isReply = !!reply;
     UI.openModal({
-      title: '给发布者留言', subtitle: '问问成色、问问故事，都可以在这里说。',
-      confirmText: '发送留言',
+      title: isReply ? '回复 ' + (reply.replyToName || '同学') : '给发布者留言',
+      subtitle: isReply ? '你的回复会与原留言串在一起展示。' : '问问成色、问问故事，都可以在这里说。',
+      eyebrow: 'MESSAGE',
+      confirmText: isReply ? '发送回复' : '发送留言',
       body: '<form id="form-message" class="form-stack" novalidate>' +
-        '<label class="field"><span>你的留言</span><textarea name="text" rows="4" placeholder="你好，这件物品还在吗？能否周末在图书馆看看？"></textarea></label>' +
-        '<p class="field-error form-error" id="message-error"></p></form>',
+        (isReply ? '<p class="field-note">正在回复 <b>' + escape(reply.replyToName || '同学') + '</b> 的留言</p>' : '') +
+        '<label class="field"><span>' + (isReply ? '你的回复' : '你的留言') + '</span><textarea name="text" rows="4" placeholder="你好，这件物品还在吗？能否周末在图书馆看看？"></textarea></label>' +
+        '<p class="field-error form-error" id="message-error" aria-live="polite"></p></form>',
       onConfirm: function (root) {
         var form = qs('#form-message', root);
         if (!requireFields(form, ['text'])) return false;
-        Store.leaveMessage(item, val(form, 'text')).then(function (res) {
-          if (!res.ok) { UI.toast(res.message || '留言发送失败', 'error'); return; }
-          UI.toast('留言已送达发布者');
+        return Store.leaveMessage(item, val(form, 'text'), isReply ? reply.parentId : undefined, isReply ? reply.replyToName : undefined).then(function (res) {
+          if (!res.ok) { UI.toast(res.message || '留言发送失败', 'error'); return false; }
+          UI.toast(isReply ? '回复已送达' : '留言已送达发布者');
+          global.setTimeout(function () { global.location.reload(); }, 450);
+          return true;
         });
-        return true;
       }
     });
   }
@@ -1178,6 +1341,21 @@
   /* ===================================================================== */
   /* 个人中心                                                              */
   /* ===================================================================== */
+  /** 兼容 v8 信用对象 {avgScore,count,level} 与旧版数值信用 */
+  function creditInfo(u) {
+    var c = u && u.credit;
+    if (c && typeof c === 'object') {
+      var avg = (c.avgScore === null || c.avgScore === undefined || c.avgScore === '') ? null : Number(c.avgScore);
+      return {
+        avg: (avg !== null && !isNaN(avg)) ? avg : null,
+        count: Number(c.count) || 0,
+        level: c.level || '暂无评价'
+      };
+    }
+    var num = Number(c);
+    return { avg: (!isNaN(num) && num > 0) ? num : null, count: 0, level: '暂无评价' };
+  }
+
   function initProfilePage() {
     var u = user();
     if (!u) { Store.requireAuth('查看个人中心', 'profile.html'); return; }
@@ -1187,8 +1365,40 @@
     byId('profile-id').textContent = (u.identity === 'student' || !u.identity ? '学号 ' : '工号 ') +
       u.studentId + (u.identityLabel ? ' · ' + u.identityLabel : '') + ' · 加入于 ' + u.joined;
     byId('profile-points').textContent = u.points.toLocaleString('zh-CN');
-    byId('profile-stars').innerHTML = UI.stars(u.credit);
-    byId('profile-credit').textContent = Number(u.credit).toFixed(1);
+    var info = creditInfo(u);
+    byId('profile-stars').innerHTML = UI.stars(info.avg || 0);
+    byId('profile-credit').textContent = info.avg === null ? '暂无' : info.avg.toFixed(1);
+    var creditText = byId('profile-credit').parentNode;
+    var creditLevelEl = byId('profile-credit-level');
+    if (!creditLevelEl && creditText) {
+      creditLevelEl = doc.createElement('span');
+      creditLevelEl.id = 'profile-credit-level';
+      creditLevelEl.className = 'credit-level';
+      creditText.appendChild(creditLevelEl);
+    }
+    if (creditLevelEl) creditLevelEl.textContent = ' · ' + info.level + (info.count ? '（' + info.count + ' 条）' : '');
+
+    var creditData = null;
+    var creditLoading = false;
+    function applyCredit(credit) {
+      if (!credit) return;
+      info = creditInfo({ credit: credit });
+      byId('profile-stars').innerHTML = UI.stars(info.avg || 0);
+      byId('profile-credit').textContent = info.avg === null ? '暂无' : info.avg.toFixed(1);
+      if (creditLevelEl) creditLevelEl.textContent = ' · ' + info.level + (info.count ? '（' + info.count + ' 条）' : '');
+    }
+    function loadCredit() {
+      if (creditData || creditLoading) return;
+      if (!Store.isOnline() || !(global.CampusAPI && global.CampusAPI.getToken && global.CampusAPI.getToken())) return;
+      creditLoading = true;
+      global.CampusAPI.get('/api/ratings?userId=' + encodeURIComponent(u.id)).then(function (res) {
+        creditLoading = false;
+        if (!res.ok || !res.data) return;
+        creditData = res.data;
+        applyCredit(res.data.credit);
+        if (currentTab === 'credit') select('credit');
+      });
+    }
 
     // 在线模式：显示角色徽标；管理员 / 超级管理员显示后台入口（管理后台需要后端签发的令牌，离线演示不显示）
     var roleEl = byId('profile-role');
@@ -1255,18 +1465,47 @@
       },
       messages: function () {
         var list = Store.messages() || [];
-        if (!list.length) return UI.emptyState('暂时没有新通知', '账号角色变更、反馈回复等系统通知会出现在这里。');
+        if (!list.length) return UI.emptyState('暂时没有新通知', '账号角色变更、反馈回复、留言回复等系统通知会出现在这里。');
         return '<div class="msg-list">' + list.map(function (m) {
           var unread = !m.read;
+          var ctx = [];
+          if (m.senderName || m.from) ctx.push('发送者：' + (m.senderName || m.from));
+          if (m.replyToName || m.parentSenderName) ctx.push('回复：' + (m.replyToName || m.parentSenderName));
           return '<article class="msg-card' + (unread ? ' is-unread' : '') + '" data-msg-card="' + escape(m.id) + '">' +
             '<div class="msg-head"><strong>' + (unread ? '<span class="msg-dot" aria-hidden="true"></span>' : '') + escape(m.title || '系统通知') + '</strong>' +
-              '<time>' + UI.formatDate(m.date) + '</time></div>' +
-            '<p>' + escape(m.body || '') + '</p>' +
+              '<time>' + UI.formatDate(m.date || m.createdAt) + '</time></div>' +
+            (ctx.length ? '<p class="msg-context">' + escape(ctx.join(' · ')) + '</p>' : '') +
+            '<p>' + escape(m.body || m.text || '') + '</p>' +
             (unread
               ? '<button type="button" class="btn btn--ghost btn--sm msg-read-btn" data-msg-read="' + escape(m.id) + '">标为已读</button>'
               : '<span class="msg-read-tag">已读</span>') +
             '</article>';
         }).join('') + '</div>';
+      },
+      credit: function () {
+        if (!Store.isOnline() || !(global.CampusAPI && global.CampusAPI.getToken && global.CampusAPI.getToken())) {
+          return '<div class="credit-card"><div class="credit-summary"><span class="eyebrow">MY CREDIT / 我的信用</span>' +
+            '<div class="credit-score">' + UI.stars(info.avg || 0) + '<b>' + (info.avg === null ? '暂无' : info.avg.toFixed(1)) + '</b>' +
+            '<span>' + escape(info.level) + (info.count ? ' · 共 ' + info.count + ' 条评价' : '') + '</span></div>' +
+            '<p>在线模式下可查看收到的真实信用评价；完成失物归还、跑腿任务或闲置交易后，参与者可互相评价。</p></div></div>';
+        }
+        if (!creditData) return '<div class="admin-loading">正在加载我的信用…</div>';
+        var c = creditInfo({ credit: creditData.credit || u.credit });
+        var list = creditData.ratings || [];
+        var rows = list.length ? list.map(function (r) {
+          return '<article class="msg-card rating-card">' +
+            '<div class="msg-head"><strong>' + escape(r.fromName || '匿名同学') + '</strong>' +
+              '<span class="rating-card-score">' + UI.stars(Number(r.score) || 0) + ' <b>' + Number(r.score || 0).toFixed(1) + '</b></span>' +
+              '<time>' + UI.formatDate(r.createdAt) + '</time></div>' +
+            '<p>' + escape(r.comment || '（未填写评语）') + '</p>' +
+            '<span class="msg-read-tag">条目：' + escape(r.itemTitle || r.itemId || '—') + '</span>' +
+          '</article>';
+        }).join('') : '<div class="admin-empty">还没有收到评价，完成一次交易后邀请对方评价吧。</div>';
+        return '<div class="credit-card"><div class="credit-summary"><span class="eyebrow">MY CREDIT / 我的信用</span>' +
+          '<div class="credit-score">' + UI.stars(c.avg || 0) + '<b>' + (c.avg === null ? '暂无' : c.avg.toFixed(1)) + '</b>' +
+          '<span>' + escape(c.level) + ' · 共 ' + c.count + ' 条评价</span></div>' +
+          '<p>信用等级由收到的真实评价计算；匿名条目评价者在前台显示为「匿名同学」。</p></div>' +
+          '<h3 class="credit-subtitle">收到的评价</h3><div class="msg-list">' + rows + '</div></div>';
       },
       security: function () {
         var renames = Store.renameRequests() || [];
@@ -1316,6 +1555,7 @@
         b.setAttribute('aria-selected', String(on));
       });
       listHost.innerHTML = views[name]();
+      if (name === 'credit') loadCredit();
     }
     tabHost.addEventListener('click', function (e) {
       var btn = e.target.closest('[data-profile-tab]');

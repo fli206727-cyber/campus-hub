@@ -2,11 +2,10 @@
 /** routes/users.js — 当前用户资料、积分流水、收藏、消息、修改密码 */
 const express = require('express');
 const bcrypt = require('bcryptjs');
-const { db, now, toUser, toItem } = require('../db');
+const { db, now, toUser, toItem, uid, userMessages } = require('../db');
 const { ok, wrap, ApiError } = require('../lib/http');
 const { authRequired } = require('../middleware/auth');
 const { tx, addLedger, audit } = require('../lib/tx');
-const { uid } = require('../db');
 
 const router = express.Router();
 router.use(authRequired);
@@ -49,11 +48,6 @@ function userFavorites(userId) {
   ).all(userId);
   // 本人收藏夹里自己的匿名条目同样展示真实发布者
   return rows.map((row) => toItem(row, { reveal: row.owner_id === userId }));
-}
-
-function userMessages(userId) {
-  return db.prepare('SELECT * FROM messages WHERE user_id = ? ORDER BY created_at DESC LIMIT 100').all(userId)
-    .map((m) => ({ id: m.id, title: m.title, body: m.body, read: !!m.read, date: m.created_at }));
 }
 
 function userRenameRequests(userId) {

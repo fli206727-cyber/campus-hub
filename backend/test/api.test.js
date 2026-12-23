@@ -1088,6 +1088,291 @@ async function run() {
   check('注册限流响应带可解析的 Retry-After 头', /^\d+$/.test(regRetry) && Number(regRetry) > 0, regRetry);
   check('通用限流错误文案为「操作过于频繁，请稍后重试」', !!reg429 && reg429.body.message === '操作过于频繁，请稍后重试', reg429 && reg429.body);
 
+  console.log('\n=== 19. v8：图片上传落盘 / 信用评价 / 留言双向回复 / 后台趋势与时间筛选 ===');
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const { DatabaseSync } = require('node:sqlite');
+  const uploadsDir = path.join(__dirname, '..', 'data', 'uploads');
+  const createdUploads = [];
+  const createdV8Items = [];
+
+  /* ---- A. 图片上传落盘 ---- */
+  const tinyPng = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+  const guestUpload = await api('POST', '/api/uploads', { body: { dataUrl: tinyPng } });
+  check('游客上传图片被拦截（401）', guestUpload.status === 401, guestUpload.status);
+
+  const upOk = await api('POST', '/api/uploads', { token: tokenUser, body: { dataUrl: tinyPng } });
+  const upUrl = upOk.body && upOk.body.data ? upOk.body.data.url : '';
+  const upName = upUrl.replace(/^\/uploads\//, '');
+  if (upName && upName !== upUrl) createdUploads.push(upName);
+  check('上传合法 PNG dataURL 落盘并返回 /uploads/<id>.png 与 size',
+    upOk.status === 200 && /^\/uploads\/[A-Za-z0-9._-]+\.png$/.test(upUrl) && upOk.body.data.size > 0 &&
+    fs.existsSync(path.join(uploadsDir, upName)), upOk.body);
+  const upFetch = await fetch(BASE + upUrl);
+  const upBytes = Buffer.from(await upFetch.arrayBuffer());
+  check('上传后的图片可通过静态服务 /uploads 访问且字节一致',
+    upFetch.status === 200 && upBytes.length === upOk.body.data.size && upBytes[0] === 0x89, upFetch.status);
+  const upMissing = await api('GET', '/uploads/not-exists-v8.png');
+  check('访问不存在的 /uploads 图片返回 404 JSON', upMissing.status === 404 && upMissing.body.code === 'NOT_FOUND', upMissing.body);
+
+  const upBadFmt = await api('POST', '/api/uploads', { token: tokenUser, body: { dataUrl: 'data:text/plain;base64,aGVsbG8=' } });
+  check('非法图片格式返回 400 INVALID_IMAGE', upBadFmt.status === 400 && upBadFmt.body.code === 'INVALID_IMAGE', upBadFmt.body);
+  const upEmpty = await api('POST', '/api/uploads', { token: tokenUser, body: {} });
+  check('缺少 dataUrl 返回 400 INVALID_IMAGE', upEmpty.status === 400 && upEmpty.body.code === 'INVALID_IMAGE', upEmpty.body);
+  const bigDataUrl = 'data:image/png;base64,' + Buffer.alloc(2 * 1024 * 1024 + 1, 1).toString('base64');
+  const upTooLarge = await api('POST', '/api/uploads', { token: tokenUser, body: { dataUrl: bigDataUrl } });
+  check('解码后超过 2MB 返回 413 IMAGE_TOO_LARGE', upTooLarge.status === 413 && upTooLarge.body.code === 'IMAGE_TOO_LARGE', upTooLarge.body);
+
+  let upLimited = null;
+  for (let i = 0; i < 31; i += 1) {
+    const r = await api('POST', '/api/uploads', { token: tokenAdmin, body: { dataUrl: 'bad' } });
+    if (r.status === 429) { upLimited = r; break; }
+  }
+  check('上传接口限流：同一用户 30 次 / 10 分钟后返回 429 TOO_MANY_REQUESTS',
+    !!upLimited && upLimited.body.code === 'TOO_MANY_REQUESTS', upLimited && upLimited.body);
+
+  const upUseItem = await api('POST', '/api/items', {
+    token: zhouToken,
+    body: { type: 'idle', category: '教材书籍', title: 'v8 上传图片引用测试', desc: '条目图片使用上传后的 /uploads 路径', place: '图书馆', price: 15, deduct: 0.5, image: upUrl }
+  });
+  if (upUseItem.body && upUseItem.body.data && upUseItem.body.data.item) createdV8Items.push(upUseItem.body.data.item.id);
+  check('条目 image 允许使用上传落盘的 /uploads/<文件名> 路径',
+    upUseItem.status === 200 && upUseItem.body.data.item.image === upUrl,
+    upUseItem.body && upUseItem.body.data && upUseItem.body.data.item);
+  const upTraversal = await api('POST', '/api/items', {
+    token: zhouToken,
+    body: { type: 'idle', category: '教材书籍', title: 'v8 非法图片路径测试', desc: '上传路径含目录穿越应被拒绝', place: '图书馆', price: 15, deduct: 0.5, image: '/uploads/../campus.db' }
+  });
+  check('条目 image 拒绝 /uploads 目录穿越路径（400 INVALID_IMAGE）',
+    upTraversal.status === 400 && upTraversal.body.code === 'INVALID_IMAGE', upTraversal.body);
+
+  /* ---- B. 信用评价 ---- */
+  const v8Item = await api('POST', '/api/items', {
+    token: zhouToken,
+    body: { type: 'idle', category: '教材书籍', title: 'v8 匿名信用评价测试闲置', desc: '匿名发布的测试闲置，用于校验评价与匿名保护', place: '图书馆', price: 10, deduct: 0.3, anonymous: true }
+  });
+  const v8ItemId = v8Item.body.data.item.id;
+  createdV8Items.push(v8ItemId);
+  const v8Buy = await api('POST', '/api/items/' + encodeURIComponent(v8ItemId) + '/actions', {
+    token: tokenUser, body: { action: 'buy', usePoints: 30 }
+  });
+  check('v8 评价前置：匿名闲置完成交易（已售，买家为林知夏）',
+    v8Item.status === 200 && v8Buy.status === 200 && v8Buy.body.data.item.status === '已售' &&
+    v8Buy.body.data.item.buyerId === userLin.id, v8Buy.body && v8Buy.body.data && v8Buy.body.data.item);
+
+  const rateNonParticipant = await api('POST', '/api/items/' + encodeURIComponent(v8ItemId) + '/rating', { token: tokenAdmin, body: { score: 5 } });
+  check('非交易参与者评价返回 403 NOT_PARTICIPANT',
+    rateNonParticipant.status === 403 && rateNonParticipant.body.code === 'NOT_PARTICIPANT', rateNonParticipant.body);
+  const rateBadScore = await api('POST', '/api/items/' + encodeURIComponent(v8ItemId) + '/rating', { token: tokenUser, body: { score: 6 } });
+  const rateStrScore = await api('POST', '/api/items/' + encodeURIComponent(v8ItemId) + '/rating', { token: tokenUser, body: { score: '5' } });
+  check('评分非 1–5 整数返回 400 INVALID_SCORE',
+    rateBadScore.status === 400 && rateBadScore.body.code === 'INVALID_SCORE' &&
+    rateStrScore.status === 400 && rateStrScore.body.code === 'INVALID_SCORE', [rateBadScore.body, rateStrScore.body]);
+  const rateLongComment = await api('POST', '/api/items/' + encodeURIComponent(v8ItemId) + '/rating', {
+    token: tokenUser, body: { score: 5, comment: '长'.repeat(201) }
+  });
+  check('评价内容超过 200 字返回 400 INVALID_COMMENT',
+    rateLongComment.status === 400 && rateLongComment.body.code === 'INVALID_COMMENT', rateLongComment.body);
+
+  const myBefore = await api('GET', '/api/items/' + encodeURIComponent(v8ItemId), { token: tokenUser });
+  check('未评价时条目 myRating 为 null', myBefore.status === 200 && myBefore.body.data.item.myRating === null, myBefore.body && myBefore.body.data && myBefore.body.data.item.myRating);
+
+  const rateByLin = await api('POST', '/api/items/' + encodeURIComponent(v8ItemId) + '/rating', {
+    token: tokenUser, body: { score: 5, comment: '交易很顺利，物品完好' }
+  });
+  check('买家评价卖家成功（返回 rating 含 fromId/toId 与更新后的 credit）',
+    rateByLin.status === 200 && rateByLin.body.data.rating.score === 5 &&
+    rateByLin.body.data.rating.fromId === userLin.id && rateByLin.body.data.rating.toId === zhouId &&
+    rateByLin.body.data.rating.comment === '交易很顺利，物品完好' &&
+    rateByLin.body.data.credit.avgScore === 5 && rateByLin.body.data.credit.count === 1 && rateByLin.body.data.credit.level === '优秀',
+    rateByLin.body);
+  const rateDup = await api('POST', '/api/items/' + encodeURIComponent(v8ItemId) + '/rating', { token: tokenUser, body: { score: 4 } });
+  check('重复评价同一条目返回 409 ALREADY_RATED', rateDup.status === 409 && rateDup.body.code === 'ALREADY_RATED', rateDup.body);
+  const rateByZhou = await api('POST', '/api/items/' + encodeURIComponent(v8ItemId) + '/rating', {
+    token: zhouToken, body: { score: 4, comment: '买家很爽快' }
+  });
+  check('卖家评价买家成功（信用聚合 count=1, avgScore=4, level=良好）',
+    rateByZhou.status === 200 && rateByZhou.body.data.rating.score === 4 &&
+    rateByZhou.body.data.credit.avgScore === 4 && rateByZhou.body.data.credit.count === 1 &&
+    rateByZhou.body.data.credit.level === '良好', rateByZhou.body);
+
+  const myAfter = await api('GET', '/api/items/' + encodeURIComponent(v8ItemId), { token: tokenUser });
+  const myGuest = await api('GET', '/api/items/' + encodeURIComponent(v8ItemId));
+  const listMyRating = await api('GET', '/api/items?limit=200', { token: tokenUser });
+  const listMyRow = (listMyRating.body.data.items || []).filter((x) => x.id === v8ItemId)[0];
+  check('条目详情与公开列表为当前登录用户返回 myRating（游客为 null，不泄露他人评分）',
+    myAfter.status === 200 && myAfter.body.data.item.myRating.score === 5 && myAfter.body.data.item.myRating.comment === '交易很顺利，物品完好' &&
+    myGuest.status === 200 && myGuest.body.data.item.myRating === null &&
+    !!listMyRow && !!listMyRow.myRating && listMyRow.myRating.score === 5,
+    { detail: myAfter.body.data.item.myRating, guest: myGuest.body.data.item.myRating, list: listMyRow && listMyRow.myRating });
+
+  const zhouMe = await api('GET', '/api/auth/me', { token: zhouToken });
+  const adminMe = await api('GET', '/api/auth/me', { token: tokenAdmin });
+  check('toUser().credit 输出信用聚合对象（有评价 / 暂无评价）',
+    zhouMe.body.data.user.credit.avgScore === 5 && zhouMe.body.data.user.credit.count === 1 && zhouMe.body.data.user.credit.level === '优秀' &&
+    adminMe.body.data.user.credit.avgScore === null && adminMe.body.data.user.credit.count === 0 && adminMe.body.data.user.credit.level === '暂无评价',
+    { zhou: zhouMe.body.data.user.credit, admin: adminMe.body.data.user.credit });
+
+  const notCompletedItem = await api('POST', '/api/items', {
+    token: zhouToken,
+    body: { type: 'idle', category: '教材书籍', title: 'v8 未完成评价测试闲置', desc: '尚未售出的条目不能评价', place: '图书馆', price: 12, deduct: 0.5 }
+  });
+  if (notCompletedItem.body && notCompletedItem.body.data && notCompletedItem.body.data.item) createdV8Items.push(notCompletedItem.body.data.item.id);
+  const rateTooEarly = await api('POST', '/api/items/' + encodeURIComponent(notCompletedItem.body.data.item.id) + '/rating', { token: tokenUser, body: { score: 5 } });
+  check('未终态条目评价返回 409 NOT_COMPLETED', rateTooEarly.status === 409 && rateTooEarly.body.code === 'NOT_COMPLETED', rateTooEarly.body);
+
+  // 直接写入一条「买卖双方为同一人」的已售条目，用于触发 CANNOT_RATE_SELF
+  const probeDb = new DatabaseSync(DB_FILE);
+  const probeTs = new Date().toISOString();
+  probeDb.prepare(
+    'INSERT INTO items (id, type, category, title, description, place, status, owner_id, owner_name, reward, price, image, extra, anonymous, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+  ).run('V8-SELF', 'idle', '教材书籍', 'v8 自评校验专用', '用于校验双方同一人返回 CANNOT_RATE_SELF', '图书馆', '已售', zhouId, '周予安', 0, 10, '', JSON.stringify({ buyerId: zhouId }), 0, probeTs, probeTs);
+  probeDb.close();
+  createdV8Items.push('V8-SELF');
+  const rateSelf = await api('POST', '/api/items/V8-SELF/rating', { token: zhouToken, body: { score: 5 } });
+  check('交易双方为同一人时评价返回 400 CANNOT_RATE_SELF', rateSelf.status === 400 && rateSelf.body.code === 'CANNOT_RATE_SELF', rateSelf.body);
+
+  const guestRatings = await api('GET', '/api/ratings?userId=' + encodeURIComponent(zhouId));
+  const guestRatingRow = (guestRatings.body.data.ratings || []).filter((r) => r.itemId === v8ItemId)[0];
+  check('匿名条目的评价对游客隐藏评价者姓名（「匿名同学」），含 fromId/toId 与 credit',
+    guestRatings.status === 200 && !!guestRatingRow && guestRatingRow.fromName === '匿名同学' &&
+    guestRatingRow.fromId === userLin.id && guestRatingRow.toId === zhouId && guestRatingRow.score === 5 &&
+    guestRatings.body.data.credit.avgScore === 5 && guestRatings.body.data.credit.count === 1, guestRatingRow);
+  const linRatings = await api('GET', '/api/ratings?userId=' + encodeURIComponent(zhouId), { token: tokenUser });
+  const adminRatingsPublic = await api('GET', '/api/ratings?userId=' + encodeURIComponent(zhouId), { token: tokenAdmin });
+  check('匿名条目的参与者与管理员查看评价时可见真实评价者姓名',
+    linRatings.status === 200 && (linRatings.body.data.ratings || []).some((r) => r.itemId === v8ItemId && r.fromName === '林知夏') &&
+    adminRatingsPublic.status === 200 && (adminRatingsPublic.body.data.ratings || []).some((r) => r.itemId === v8ItemId && r.fromName === '林知夏'),
+    { lin: linRatings.body.data.ratings.length, admin: adminRatingsPublic.body.data.ratings.length });
+  const comboRatings = await api('GET', '/api/ratings?itemId=' + encodeURIComponent(v8ItemId) + '&fromUserId=' + encodeURIComponent(userLin.id));
+  const allRatings = await api('GET', '/api/ratings');
+  check('GET /api/ratings 支持 userId / itemId / fromUserId 组合过滤，不传 userId 返回全部',
+    comboRatings.status === 200 && comboRatings.body.data.ratings.length === 1 &&
+    comboRatings.body.data.ratings[0].fromId === userLin.id &&
+    allRatings.status === 200 && allRatings.body.data.ratings.length >= 2,
+    { combo: comboRatings.body.data.ratings.length, all: allRatings.body.data.ratings.length });
+
+  const adminRatings = await api('GET', '/api/admin/ratings', { token: tokenAdmin });
+  check('后台评价列表返回真实双方姓名与 total（匿名条目不隐藏）',
+    adminRatings.status === 200 && adminRatings.body.data.total >= 2 &&
+    (adminRatings.body.data.ratings || []).some((r) => r.itemId === v8ItemId && r.fromName === '林知夏' && r.toName === '周予安'),
+    adminRatings.body && adminRatings.body.data && adminRatings.body.data.total);
+  const userAdminRatings = await api('GET', '/api/admin/ratings', { token: tokenUser });
+  check('普通用户访问后台评价列表被拦截（403）', userAdminRatings.status === 403 && userAdminRatings.body.code === 'FORBIDDEN', userAdminRatings.body);
+
+  /* ---- C. 留言双向回复 ---- */
+  const msgItem = await api('POST', '/api/items', {
+    token: zhouToken,
+    body: { type: 'idle', category: '教材书籍', title: 'v8 留言回复测试条目', desc: '用于测试发布者与留言者的双向回复', place: '图书馆', price: 25, deduct: 0.5 }
+  });
+  const msgItemId = msgItem.body.data.item.id;
+  createdV8Items.push(msgItemId);
+  const firstMsg = await api('POST', '/api/items/' + encodeURIComponent(msgItemId) + '/messages', {
+    token: tokenAdmin, body: { text: '请问这本书还在吗？' }
+  });
+  const zhouMsgs = await api('GET', '/api/messages', { token: zhouToken });
+  const parentMsg = (zhouMsgs.body.data.messages || []).filter((m) => m.itemId === msgItemId)[0];
+  check('普通留言写入 item_id / sender_id / sender_name，GET /api/messages 返回完整字段',
+    firstMsg.status === 200 && firstMsg.body.data.delivered === true && !!parentMsg &&
+    parentMsg.itemId === msgItemId && parentMsg.senderId === loginAdmin.body.data.user.id &&
+    parentMsg.senderName === '管理员' && parentMsg.parentId === null && parentMsg.replyToName === '' && parentMsg.parentSenderName === '',
+    parentMsg);
+  const msgByItem = await api('GET', '/api/messages?itemId=' + encodeURIComponent(msgItemId), { token: zhouToken });
+  check('GET /api/messages?itemId= 仅返回该条目关联留言',
+    msgByItem.status === 200 && (msgByItem.body.data.messages || []).length === 1 &&
+    msgByItem.body.data.messages[0].id === parentMsg.id, msgByItem.body && msgByItem.body.data && msgByItem.body.data.messages.length);
+
+  const badParent = await api('POST', '/api/items/' + encodeURIComponent(msgItemId) + '/messages', {
+    token: zhouToken, body: { text: '回复不存在留言', parentId: 'M-not-exist' }
+  });
+  check('回复不存在的 parentId 返回 400 INVALID_PARENT', badParent.status === 400 && badParent.body.code === 'INVALID_PARENT', badParent.body);
+  const suReplyForbidden = await api('POST', '/api/items/' + encodeURIComponent(msgItemId) + '/messages', {
+    token: loginSu.body.data.token, body: { text: '无关用户尝试回复', parentId: parentMsg.id }
+  });
+  check('无关用户回复留言返回 403 REPLY_FORBIDDEN',
+    suReplyForbidden.status === 403 && suReplyForbidden.body.code === 'REPLY_FORBIDDEN', suReplyForbidden.body);
+  const ownerReply = await api('POST', '/api/items/' + encodeURIComponent(msgItemId) + '/messages', {
+    token: zhouToken, body: { text: '还在的，欢迎购买', parentId: parentMsg.id }
+  });
+  check('条目发布者回复留言成功（delivered=true 且 parentId 正确）',
+    ownerReply.status === 200 && ownerReply.body.data.delivered === true && ownerReply.body.data.parentId === parentMsg.id, ownerReply.body);
+  const afterReply = await api('GET', '/api/messages?itemId=' + encodeURIComponent(msgItemId), { token: zhouToken });
+  const replyRow = (afterReply.body.data.messages || []).filter((m) => m.parentId === parentMsg.id)[0];
+  check('回复消息 title / body / senderName / senderId / replyToName / parentSenderName 正确',
+    !!replyRow && replyRow.title === '回复 · ' + msgItem.body.data.item.title &&
+    replyRow.body === '周予安：还在的，欢迎购买' && replyRow.senderName === '周予安' &&
+    replyRow.senderId === zhouId && replyRow.replyToName === '管理员' && replyRow.parentSenderName === '管理员', replyRow);
+  const adminReply = await api('POST', '/api/items/' + encodeURIComponent(msgItemId) + '/messages', {
+    token: tokenAdmin, body: { text: '管理员补充说明', parentId: parentMsg.id }
+  });
+  check('管理员可回复条目下的留言（200）', adminReply.status === 200 && adminReply.body.data.delivered === true, adminReply.body);
+
+  // 已完成方参与者（claimedById）可回复该条目下的留言
+  const claimItem = await api('POST', '/api/items', {
+    token: zhouToken,
+    body: { type: 'lost', category: '生活用品', title: 'v8 留言完成方测试失物', desc: '用于测试已完成参与者的留言回复权限', place: '一教', reward: 0, question: '颜色？', answer: '白色' }
+  });
+  const claimItemId = claimItem.body.data.item.id;
+  createdV8Items.push(claimItemId);
+  const suClaim = await api('POST', '/api/items/' + encodeURIComponent(claimItemId) + '/actions', {
+    token: loginSu.body.data.token, body: { action: 'claim', answer: '白色' }
+  });
+  const suReturn = await api('POST', '/api/items/' + encodeURIComponent(claimItemId) + '/actions', {
+    token: zhouToken, body: { action: 'return' }
+  });
+  const adminMsgOnClaim = await api('POST', '/api/items/' + encodeURIComponent(claimItemId) + '/messages', {
+    token: tokenAdmin, body: { text: '归还手续请问怎么办理？' }
+  });
+  const zhouClaimMsgs = await api('GET', '/api/messages?itemId=' + encodeURIComponent(claimItemId), { token: zhouToken });
+  const claimParent = (zhouClaimMsgs.body.data.messages || []).filter((m) => m.senderName === '管理员')[0];
+  const counterpartReply = await api('POST', '/api/items/' + encodeURIComponent(claimItemId) + '/messages', {
+    token: loginSu.body.data.token, body: { text: '已归还，谢谢', parentId: claimParent ? claimParent.id : 'M-none' }
+  });
+  check('已完成方参与者（claimedById）可回复该条目下的留言',
+    suClaim.status === 200 && suReturn.status === 200 && adminMsgOnClaim.status === 200 &&
+    !!claimParent && counterpartReply.status === 200 && counterpartReply.body.data.delivered === true,
+    { suClaim: suClaim.status, suReturn: suReturn.status, reply: counterpartReply.body });
+
+  /* ---- 后台趋势与时间筛选 ---- */
+  const statsV8 = await api('GET', '/api/admin/stats', { token: tokenAdmin });
+  const st = statsV8.body.data.stats;
+  check('运营统计新增 ratings 聚合与近 7 天 daily 趋势（含今日评价数）',
+    statsV8.status === 200 && st.ratings.total >= 2 && st.ratings.avgScore >= 1 && st.ratings.avgScore <= 5 &&
+    Array.isArray(st.daily) && st.daily.length === 7 &&
+    st.daily.every((d) => /^\d{4}-\d{2}-\d{2}$/.test(d.date) &&
+      ['items', 'users', 'feedback', 'ratings'].every((k) => typeof d[k] === 'number' && d[k] >= 0)) &&
+    st.daily[6].ratings >= 2,
+    { ratings: st.ratings, today: st.daily[6] });
+
+  const todayStr = new Date().toISOString().slice(0, 10);
+  const fbToday = await api('GET', '/api/admin/feedback?from=' + todayStr + '&to=' + todayStr, { token: tokenAdmin });
+  const fbOld = await api('GET', '/api/admin/feedback?from=2020-01-01&to=2020-01-02', { token: tokenAdmin });
+  const fbBad = await api('GET', '/api/admin/feedback?from=2026/01/01', { token: tokenAdmin });
+  const fbBadRange = await api('GET', '/api/admin/feedback?to=2026-02-31', { token: tokenAdmin });
+  check('GET /api/admin/feedback 支持 from/to 日期筛选与非法日期 400 INVALID_DATE',
+    fbToday.status === 200 && fbToday.body.data.feedback.length >= 1 &&
+    fbOld.status === 200 && fbOld.body.data.feedback.length === 0 &&
+    fbBad.status === 400 && fbBad.body.code === 'INVALID_DATE' &&
+    fbBadRange.status === 400 && fbBadRange.body.code === 'INVALID_DATE',
+    { today: fbToday.body.data.feedback.length, old: fbOld.body.data.feedback.length, bad: fbBad.body.code, badRange: fbBadRange.body.code });
+  const logsToday = await api('GET', '/api/admin/logs?from=' + todayStr + '&to=' + todayStr + '&limit=200', { token: tokenAdmin });
+  const logsOld = await api('GET', '/api/admin/logs?from=2020-01-01&to=2020-01-02', { token: tokenAdmin });
+  const logsBad = await api('GET', '/api/admin/logs?from=not-a-date', { token: tokenAdmin });
+  check('GET /api/admin/logs 支持 from/to 日期筛选与非法日期 400 INVALID_DATE',
+    logsToday.status === 200 && logsToday.body.data.logs.length >= 1 &&
+    logsToday.body.data.logs.some((l) => l.action === 'rating.create') &&
+    logsOld.status === 200 && logsOld.body.data.logs.length === 0 &&
+    logsBad.status === 400 && logsBad.body.code === 'INVALID_DATE',
+    { today: logsToday.body.data.logs.length, old: logsOld.body.data.logs.length, bad: logsBad.body.code });
+
+  // 清理本轮测试产生的上传文件与条目，避免污染 data/uploads 目录
+  for (const name of createdUploads) {
+    try { fs.unlinkSync(path.join(uploadsDir, name)); } catch (e) { /* ignore */ }
+  }
+  for (const iid of createdV8Items) {
+    try { await api('DELETE', '/api/items/' + encodeURIComponent(iid), { token: tokenAdmin }); } catch (e) { /* ignore */ }
+  }
+
   console.log('\n========================================');
   console.log('测试完成：通过 ' + passed + ' 项，失败 ' + failed + ' 项');
   if (failed) console.log('失败项：\n  - ' + failures.join('\n  - '));

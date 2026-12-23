@@ -53,6 +53,16 @@
 > - **生产与运维**：`NODE_ENV=production` 且未设置 `JWT_SECRET` 时拒绝启动；新增 `npm run backup`（`VACUUM INTO` 在线备份到 `backend/data/backups/`）；新增 GitHub Actions CI（`.github/workflows/ci.yml` 自动跑接口测试）
 > - 测试数更新为 **272 项接口测试** 与 **64 项端到端测试**（新增编辑内容 / 匿名切换、后台只看匿名与徽标、限流等用例）
 
+> **v8 更新（图片上传 + 信用评价 + 留言回复 + 后台趋势与无障碍）**
+> - **图片上传落盘**：新增 `POST /api/uploads`（需登录，同一 `IP|用户` 10 分钟最多 30 次限流；接受 `{ dataUrl }`，仅 png / jpeg / webp / gif 的 base64 dataURL 且解码后 ≤ 2MB），写入 `backend/data/uploads/<id>.<ext>`，通过静态路径 `/uploads/...` 访问（7 天缓存，缺失文件返回 JSON 404）；条目 `image` 校验兼容 `/uploads/...` 与既有 base64 / 外链图片，旧数据不受影响；前端发布 / 编辑弹窗在线时先上传再提交地址，离线模式仍走原 base64 压缩
+> - **信用评价机制**：新增 `ratings` 表（`UNIQUE(item_id, from_user_id)`）与 `POST /api/items/:id/rating`（1–5 星整数 + ≤200 字评语；仅已完成条目——失物已归还 / 跑腿已完成 / 闲置已售的交易双方可互评，每人每单一次，禁止自评，未完成 `409 NOT_COMPLETED`，非参与者 `403 NOT_PARTICIPANT`，重复评价 `409 ALREADY_RATED`）；新增 `GET /api/ratings?userId=&itemId=&fromUserId=` 任意组合过滤（不传 `userId` 返回全部评价，最多 200 条；传 `userId` 同时返回 `credit` 信用聚合）；用户对象统一带 `credit: { avgScore, count, level }`（≥4.5 优秀 / ≥3.5 良好 / ≥2.5 一般 / 其余待提升 / 无评价暂无评价）；条目详情与列表为当前登录用户附带 `myRating: { score, comment } | null`；匿名条目下的评价者对游客与其他用户显示「匿名同学」（管理员 / 评价者本人 / 交易参与者可见真实姓名），`fromId` / `toId` 始终保留；个人中心新增「我的信用」与收到的评价列表，详情页提供「评价对方 / 已评价」入口
+> - **留言双向回复**：`messages` 表新增 `parent_id / item_id / sender_id / sender_name / reply_to_name`（兼容旧库自动迁移）；`POST /api/items/:id/messages` 支持 `{ text, parentId }` 回复指定留言（仅原留言接收人、条目发布者、已完成方参与者或管理员可回复，否则 `403 REPLY_FORBIDDEN`；父留言不存在或不属于该条目 `400 INVALID_PARENT`）；`GET /api/messages?itemId=<id>` 可按条目过滤站内消息，返回 `parentId / itemId / senderId / senderName / replyToName / parentSenderName`；详情页留言串按层级展示并带「回复」入口
+> - **后台趋势与筛选**：运营概览新增「信用评价」统计卡片（`stats.ratings: { total, avgScore }`）与近 7 日纯 CSS 趋势图（`stats.daily`，含内容 / 用户 / 反馈 / 评价四项）；新增「评价管理」视图（`GET /api/admin/ratings`，权限 `admin:moderate`，展示真实双方姓名与评语，最多 200 条 + `total`）；反馈管理 `GET /api/admin/feedback` 与操作日志 `GET /api/admin/logs` 支持 `from/to`（`YYYY-MM-DD` 闭区间，非法日期 `400 INVALID_DATE`）
+> - **无障碍**：前台 / 后台弹窗统一 `role="dialog" aria-modal="true"`，支持 Tab 焦点陷阱、Esc 关闭与关闭后焦点还原；表单错误提示使用 `aria-live="polite"` 播报
+> - **Vue 3 进阶版接入后端**：新增 `advanced/src/api.js`，与原生版共用同一套 Node 后端（JWT 登录、在线分页拉全同步、离线自动回退本地种子数据），支持匿名发布、编辑内容、图片上传、留言回复与信用评价，`dist/` 已重新构建（约 302.86 kB）
+> - **生产部署配置**：新增 `deploy/ecosystem.config.cjs`（PM2 单实例、`max_memory_restart`、SIGTERM 优雅退出）、`deploy/nginx.conf.example`（反代 `/api/` 与 `/uploads/`、封禁 `/backend/` 与 `*.db`、HTTPS 示例）、`deploy/campus-hub.service`（systemd 单元示例）；部署、备份与回滚步骤见 [`backend/README.md`](backend/README.md)「生产部署」章节
+> - 测试数更新为 **310 项接口测试** 与 **85 项端到端测试**（新增图片上传 / 信用评价 / 留言双向回复 / 后台趋势与日期筛选 / 评价管理 / 弹窗焦点陷阱等用例）
+
 ---
 
 ## 一、运行方式
@@ -165,8 +175,16 @@ campus-hub/
 │   ├── app.js        各页面逻辑（按 body[data-page] 分派；个人中心含消息通知与账号安全）
 │   └── admin.js      管理后台逻辑（统计 / 用户 / 注册名单 / 批量导入与导出 CSV / 内容审核 / 反馈 / 日志 / 权限说明）
 ├── screenshots/      页面截图源图
-├── advanced/         Vue 3 进阶版源码与构建产物
-├── backend/          可选后端服务：Express + SQLite + JWT + RBAC（见 backend/README.md）
+├── advanced/         Vue 3 进阶版源码与构建产物（src/api.js 接入后端，离线自动回退本地种子）
+├── backend/          可选后端服务：Express + SQLite + JWT + RBAC（详见 backend/README.md）
+│   ├── scripts/backup.js           在线备份（VACUUM INTO → data/backups/）
+│   ├── data/uploads/               图片上传落盘目录（不入库，经 /uploads/ 静态访问）
+│   ├── src/lib/ratings.js          信用评价创建、校验与序列化
+│   ├── src/routes/uploads.js       图片上传 POST /api/uploads
+│   ├── src/routes/ratings.js       公开评价列表 GET /api/ratings
+│   ├── src/routes/messages.js      站内消息 GET /api/messages?itemId=
+│   └── test/                       api.test.js（310 项接口测试）/ e2e.js（85 项端到端测试）
+├── deploy/           生产部署配置：ecosystem.config.cjs / nginx.conf.example / campus-hub.service
 └── README.md
 ```
 
@@ -190,7 +208,7 @@ campus-hub/
 - 倒计时基于首次 seed 时生成的截止时间，清除数据重新 seed 会重置
 - Google Fonts 与 Unsplash 需要联网获取；离线时自动降级但视觉细节会略有差异
 - 离线模式为前端演示：账号密码以明文存在 localStorage，无服务端校验；如需真实权限，请启动 `backend/` 进入在线模式
-- 在线模式下以服务器数据为准：同一浏览器先离线使用、后启动后端时，本地离线数据不会自动合并；Vue 3 进阶版暂未接入后端
+- 在线模式下以服务器数据为准：同一浏览器先离线使用、后启动后端时，本地离线数据不会自动合并；Vue 3 进阶版（`advanced/`）已通过 `advanced/src/api.js` 接入同一套后端接口（在线分页拉全同步，后端不可达时自动回退本地种子）
 
 ## 八、后端与权限系统（可选扩展）
 
@@ -201,12 +219,12 @@ campus-hub/
 | 普通用户 | `林知夏` | `52242101001` | 前台浏览、发布、认领、接单、购买、收藏、反馈；不能进入后台 |
 
 - 启动：`cd backend && npm install && npm start`，访问 `http://localhost:3001/`，后台为 `/admin.html`
-- 技术：Node.js 22（内置 `node:sqlite`）+ Express 4 + bcryptjs + jsonwebtoken；8 张表（含注册名单 `roster`）、30+ 接口
+- 技术：Node.js 22（内置 `node:sqlite`）+ Express 4 + bcryptjs + jsonwebtoken；10 张表（含注册名单 `roster`、改名申请 `rename_requests`、信用评价 `ratings`）、40+ 接口
 - 注册名单：注册要求「姓名 + 11 位学号 / 工号」精确命中 `roster`；身份类别（学生 / 校园员工 / 教职工·职能部门）与账号角色（普通用户 / 管理员）分开设置，未指定角色时学生与校园员工默认普通用户、教职工 / 职能部门默认管理员；未命中 `NOT_IN_ROSTER`；后台维护接口 `GET / POST / DELETE /api/admin/roster`（权限点 `admin:roster:manage`，已注册的名单不可删除 `ROSTER_USED`），另提供批量导入 `POST /api/admin/roster/import`（跳过明细 + 审计 `roster.import`）；普通管理员不能新增管理员名单（仅超管可加，`403 FORBIDDEN`）；后台用户管理支持按身份（`identity`）与角色组合筛选，返回体带名单统计 `roster`
 - 改名与登录配对：`PATCH /api/users/me` 改名会同步更新绑定的名单行 `name`，改名后新姓名 / 原工号均可登录；新姓名与名单内其他人员重名返回 `409 DUPLICATE_ROSTER_NAME`（登录时名单行编码相同且 `name` 一致或 `used_by` 为本人即通过，仍无则 `403 IDENTITY_MISMATCH`）
 - 登录限流：同一 IP + 账号 10 分钟内最多 10 次失败（`backend/src/lib/rateLimit.js`，零依赖内存 Map），超出返回 `429 TOO_MANY_ATTEMPTS` 并带 `Retry-After`；账号不存在或密码错才计数，登录成功清零，按账号隔离
 - 个人中心：消息通知（`POST /api/users/me/messages/:id/read`，只能操作本人消息）与账号安全（`POST /api/users/me/password`，校验原密码与新密码 6–32 位）
 - 权限模型：RBAC 权限矩阵（`backend/src/lib/roles.js`），后端每个接口二次校验，封禁 / 改角色即时生效，管理员操作全部写审计日志
 - 定价与积分：统一常量 `PRICING`（`backend/src/lib/constants.js` 与 `js/data.js` 的 `pricing` 一致）；托管由 `backend/src/lib/pricing.js` 统一处理，状态机与删除均在同一事务内结算 / 退回；管理员调分单次 ±5000
-- 测试：`npm test` 209 项接口与权限测试（含定价范围、抵扣换算、托管预扣 / 结算 / 退回、注册名单与身份角色、身份与角色分设、用户身份筛选、改名同步名单与重名冲突、管理员名单权限收口、登录失败限流、批量导入与跳过明细、修改密码与消息已读）；`node test/e2e.js` 37 项浏览器端到端测试（本轮新增 2 项：超管名单弹窗 / 个人中心分区，需主理人复跑确认）
+- 测试：`npm test` 310 项接口与权限测试（含定价范围、抵扣换算、托管预扣 / 结算 / 退回、注册名单与身份角色、改名审批全流程、匿名发布与 `ownerId` 防反查、管理员名单权限收口、登录失败限流与通用限流、批量导入与跳过明细、修改密码与消息已读、图片上传落盘、信用评价与匿名评价保护、留言双向回复、后台趋势与日期筛选）；`node test/e2e.js` 85 项浏览器端到端测试（含前台 / 后台 v8 功能与弹窗无障碍焦点）
 - 完整说明（启动方式、演示账号、接口清单、状态机、安全设计与 FAQ）见 [`backend/README.md`](backend/README.md)

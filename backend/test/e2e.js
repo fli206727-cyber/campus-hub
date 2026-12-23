@@ -8,6 +8,7 @@
  */
 const path = require('node:path');
 const fs = require('node:fs');
+const os = require('node:os');
 const puppeteer = require('puppeteer-core');
 
 const CHROME = process.env.CHROME_PATH || 'C:/Program Files/Google/Chrome/Application/chrome.exe';
@@ -66,6 +67,13 @@ async function shot(page, name) {
   console.log('  [SHOT] ' + name);
 }
 
+/** 弹窗开合有过渡动画，确认按钮统一等动画稳定后点击，避免 hit-test 抖动 */
+async function clickConfirm(page) {
+  await page.waitForSelector('.modal-root [data-confirm]', { timeout: 5000 });
+  await sleep(220);
+  await page.evaluate(() => document.querySelector('.modal-root [data-confirm]').click());
+}
+
 /** 直接调用后端接口造数 / 清理（Node 20+ 内置 fetch） */
 async function apiJson(pathname, opts) {
   const o = Object.assign({ headers: { 'Content-Type': 'application/json' } }, opts || {});
@@ -83,6 +91,13 @@ async function apiLogin(username, password) {
 function bearer(token) {
   return { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token };
 }
+
+/** v8 图片上传夹具：1×1 合法 PNG（压缩后为合法 JPEG dataURL） */
+const UPLOAD_FIXTURE = path.join(os.tmpdir(), 'campus-e2e-upload.png');
+fs.writeFileSync(UPLOAD_FIXTURE, Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8AAAAMBAQBYw2mRAAAAABJRU5ErkJggg==',
+  'base64'
+));
 
 (async () => {
   const browser = await puppeteer.launch({
@@ -117,6 +132,23 @@ function bearer(token) {
     await sleep(900);
     const overview = await p2.page.evaluate(() => document.getElementById('admin-view').innerText);
     check('概览展示运营统计', overview.indexOf('注册用户') !== -1 && overview.indexOf('内容总数') !== -1);
+    const v8OverviewUi = await p2.page.evaluate(() => ({
+      cols: document.querySelectorAll('.admin-trend .trend-col').length,
+      dates: Array.prototype.map.call(document.querySelectorAll('.admin-trend .trend-col'), function (c) { return c.getAttribute('data-date'); }),
+      legend: (document.querySelector('.trend-legend') || {}).innerText || '',
+      ratingCard: document.getElementById('admin-view').innerText.indexOf('信用评价') !== -1,
+      ratingsNav: !!document.querySelector('#admin-nav button[data-view="ratings"]')
+    }));
+    const statsRes = await apiJson('/api/admin/stats', { headers: bearer(await apiLogin('管理员', 'admin123456')) });
+    const daily = statsRes.body && statsRes.body.data && statsRes.body.data.stats ? statsRes.body.data.stats.daily : [];
+    check('概览渲染近 7 日趋势图（列数与日期同 stats.daily，含内容/用户/反馈/评价图例）',
+      daily.length === 7 && v8OverviewUi.cols === daily.length &&
+      v8OverviewUi.dates.join(',') === daily.map(function (d) { return d.date; }).join(',') &&
+      v8OverviewUi.legend.indexOf('新增内容') !== -1 && v8OverviewUi.legend.indexOf('新增用户') !== -1 &&
+      v8OverviewUi.legend.indexOf('反馈') !== -1 && v8OverviewUi.legend.indexOf('评价') !== -1,
+      { ui: v8OverviewUi, daily: daily.map(function (d) { return d.date; }) });
+    check('概览新增「信用评价」统计卡片且侧栏提供「评价管理」入口',
+      v8OverviewUi.ratingCard && v8OverviewUi.ratingsNav, v8OverviewUi);
     await shot(p2.page, 'admin-overview.png');
 
     /* —— 改名审批 + 后台可见匿名发布者：前置数据（通过接口造数，避免依赖历史状态） —— */
@@ -347,6 +379,30 @@ function bearer(token) {
     await p3.page.waitForSelector('#admin-shell:not([hidden])', { timeout: 10000 });
     await sleep(600);
 
+    // v8 信用评价前置：创建一条李婕发布、林知夏购买的闲置并双向评价（每轮唯一标题，可重复运行）
+    const superToken = await apiLogin('李婕', '20260000001');
+    const v8Stamp = Date.now();
+    const v8ItemRes = await apiJson('/api/items', {
+      method: 'POST', headers: bearer(superToken),
+      body: JSON.stringify({
+        type: 'idle', category: '教材书籍', title: 'E2E 评价测试 · ' + v8Stamp,
+        desc: 'E2E 自动化测试：用于验证信用评价与「我的信用」卡片。',
+        place: '图书馆', price: 10, deduct: 0.3
+      })
+    });
+    const v8ItemId = v8ItemRes.body && v8ItemRes.body.data && v8ItemRes.body.data.item ? v8ItemRes.body.data.item.id : '';
+    const v8BuyRes = v8ItemId ? await apiJson('/api/items/' + encodeURIComponent(v8ItemId) + '/actions', {
+      method: 'POST', headers: bearer(linToken), body: JSON.stringify({ action: 'buy', usePoints: 30 })
+    }) : null;
+    // 卖家（李婕）先评买家（林知夏）：让林知夏「我的信用」有真实收到的评价
+    const v8RateToLin = v8ItemId ? await apiJson('/api/items/' + encodeURIComponent(v8ItemId) + '/rating', {
+      method: 'POST', headers: bearer(superToken), body: JSON.stringify({ score: 4, comment: 'E2E 对方评价测试' })
+    }) : null;
+    check('v8 评价前置：终态条目创建、交易完成并生成真实评价',
+      !!v8ItemId && !!(v8BuyRes && v8BuyRes.body && v8BuyRes.body.ok) &&
+      !!(v8RateToLin && v8RateToLin.body && v8RateToLin.body.ok),
+      { v8ItemId, buy: v8BuyRes, rate: v8RateToLin });
+
     await p3.page.click('#admin-nav button[data-view="users"]');
     await p3.page.waitForSelector('.admin-table tbody tr', { timeout: 8000 });
     await sleep(500);
@@ -377,7 +433,7 @@ function bearer(token) {
       };
     });
     check('内容审核：匿名条目对管理员展示「匿名发布」+ 真实发布者与学号 / 身份',
-      anonRow.idx === 0 && anonRow.row.indexOf('匿名发布') !== -1 && anonRow.row.indexOf('实际：林知夏') !== -1 &&
+      anonRow.idx >= 0 && anonRow.row.indexOf('匿名发布') !== -1 && anonRow.row.indexOf('实际：林知夏') !== -1 &&
       anonRow.row.indexOf('52242101001') !== -1 && anonRow.row.indexOf('学生') !== -1, anonRow);
     check('内容审核：表头与说明提示匿名内容仅后台可见真实发布者',
       anonRow.head.indexOf('发布者（含真实身份）') !== -1 && anonRow.note.indexOf('仅管理后台可见真实发布者') !== -1,
@@ -423,11 +479,81 @@ function bearer(token) {
       { count: anonOnly.count, nonAnonId: anonFilterUi.nonAnonId, rows: anonOnly.rows.map(function (r) { return r.slice(0, 60); }) });
     await shot(p3.page, 'admin-items-anonymous.png');
 
+    // 概览：信用评价统计卡片与近 7 日趋势图同步真实数据
+    await p3.page.click('#admin-nav button[data-view="overview"]');
+    await sleep(900);
+    const v8SuperOverview = await p3.page.evaluate(() => {
+      const cards = Array.prototype.map.call(document.querySelectorAll('#admin-view .stat-card'), function (c) {
+        return { label: (c.querySelector('span') || {}).textContent || '', value: (c.querySelector('b') || {}).textContent || '' };
+      });
+      return {
+        ratingCard: cards.filter(function (c) { return c.label === '信用评价'; })[0] || null,
+        cols: document.querySelectorAll('.admin-trend .trend-col').length
+      };
+    });
+    const v8StatsApi = await apiJson('/api/admin/stats', { headers: bearer(superToken) });
+    const v8Stats = v8StatsApi.body && v8StatsApi.body.data ? v8StatsApi.body.data.stats : {};
+    check('概览「信用评价」卡片与近 7 日趋势图同步 stats.ratings / stats.daily',
+      !!v8Stats.ratings && v8Stats.ratings.total >= 1 &&
+      !!v8SuperOverview.ratingCard && v8SuperOverview.ratingCard.value === String(v8Stats.ratings.total) &&
+      v8SuperOverview.cols === (v8Stats.daily || []).length,
+      { ui: v8SuperOverview, ratings: v8Stats.ratings, dailyLen: (v8Stats.daily || []).length });
+
+    // 评价管理视图：展示真实双方姓名与评语
+    await p3.page.click('#admin-nav button[data-view="ratings"]');
+    await p3.page.waitForFunction(() => document.getElementById('admin-view').innerText.indexOf('E2E 对方评价测试') !== -1, { timeout: 8000 });
+    await sleep(350);
+    const ratingsView = await p3.page.evaluate(() => ({
+      title: document.getElementById('admin-view-title').textContent,
+      text: document.getElementById('admin-view').innerText,
+      rows: Array.prototype.map.call(document.querySelectorAll('.admin-table tbody tr'), function (tr) { return tr.innerText; })
+    }));
+    const adminRatingsRes = await apiJson('/api/admin/ratings', { headers: bearer(superToken) });
+    check('后台「评价管理」视图展示真实双方姓名、评分与评语（与 /api/admin/ratings 一致）',
+      ratingsView.title === '评价管理' &&
+      ratingsView.rows.some(function (r) { return r.indexOf('E2E 对方评价测试') !== -1 && r.indexOf('李婕') !== -1 && r.indexOf('林知夏') !== -1 && r.indexOf('4.0 星') !== -1; }) &&
+      ratingsView.text.indexOf('共 ' + ((adminRatingsRes.body && adminRatingsRes.body.data && adminRatingsRes.body.data.total) || 0) + ' 条') !== -1,
+      { title: ratingsView.title, rows: ratingsView.rows.slice(0, 3), total: adminRatingsRes.body && adminRatingsRes.body.data && adminRatingsRes.body.data.total });
+    await shot(p3.page, 'admin-ratings.png');
+
+    // 反馈管理：起止日期筛选（from / to）
+    const today = (v8Stats.daily && v8Stats.daily.length) ? v8Stats.daily[v8Stats.daily.length - 1].date : new Date().toISOString().slice(0, 10);
     await p3.page.click('#admin-nav button[data-view="feedback"]');
     await p3.page.waitForSelector('.fb-card', { timeout: 8000 });
     await sleep(400);
     const fbCount = await p3.page.evaluate(() => document.querySelectorAll('.fb-card').length);
     check('反馈列表有种子反馈', fbCount >= 2, fbCount);
+    const fbDateUi = await p3.page.evaluate(() => ({
+      from: !!document.querySelector('#feedback-filter input[name="from"]'),
+      to: !!document.querySelector('#feedback-filter input[name="to"]')
+    }));
+    check('反馈管理工具栏提供起始日期 / 结束日期筛选', fbDateUi.from && fbDateUi.to, fbDateUi);
+    await p3.page.evaluate((d) => {
+      const f = document.getElementById('feedback-filter');
+      f.querySelector('[name="from"]').value = d;
+      f.querySelector('[name="to"]').value = d;
+    }, today);
+    await p3.page.click('#feedback-filter button[type="submit"]');
+    await sleep(700);
+    const fbFiltered = await p3.page.evaluate(() => document.querySelectorAll('.fb-card').length);
+    const fbApi = await apiJson('/api/admin/feedback?from=' + today + '&to=' + today, { headers: bearer(superToken) });
+    const fbApiCount = fbApi.body && fbApi.body.data && fbApi.body.data.feedback ? fbApi.body.data.feedback.length : -1;
+    check('反馈按 from/to 筛选后与接口结果一致', fbFiltered === fbApiCount && fbApiCount >= 2,
+      { ui: fbFiltered, api: fbApiCount, today });
+    await p3.page.evaluate(() => {
+      const f = document.getElementById('feedback-filter');
+      f.querySelector('[name="from"]').value = '2099-01-01';
+      f.querySelector('[name="to"]').value = '2099-01-01';
+    });
+    await p3.page.click('#feedback-filter button[type="submit"]');
+    await sleep(700);
+    const fbEmpty = await p3.page.evaluate(() => ({
+      cards: document.querySelectorAll('.fb-card').length,
+      text: document.getElementById('admin-view').innerText
+    }));
+    check('反馈日期筛选无结果时展示空态', fbEmpty.cards === 0 && fbEmpty.text.indexOf('这里还没有反馈') !== -1, fbEmpty);
+    await p3.page.click('#feedback-filter [data-act="reset-feedback"]');
+    await sleep(600);
     await shot(p3.page, 'admin-feedback.png');
 
     const auditOk = await p3.page.evaluate(async () => {
@@ -440,6 +566,27 @@ function bearer(token) {
     await sleep(300);
     const logsText = await p3.page.evaluate(() => document.getElementById('admin-view').innerText);
     check('操作日志把改名审批动作译为中文（拒绝改名申请）', logsText.indexOf('拒绝改名申请') !== -1, logsText.slice(0, 120));
+    const logsDateUi = await p3.page.evaluate(() => ({
+      from: !!document.querySelector('#logs-filter input[name="from"]'),
+      to: !!document.querySelector('#logs-filter input[name="to"]')
+    }));
+    check('操作日志工具栏提供起始日期 / 结束日期筛选', logsDateUi.from && logsDateUi.to, logsDateUi);
+    await p3.page.evaluate(() => {
+      const f = document.getElementById('logs-filter');
+      f.querySelector('[name="from"]').value = '2099-01-01';
+      f.querySelector('[name="to"]').value = '2099-01-01';
+    });
+    await p3.page.click('#logs-filter button[type="submit"]');
+    await sleep(700);
+    const logsEmpty = await p3.page.evaluate(() => ({
+      rows: document.querySelectorAll('.admin-table tbody tr').length,
+      text: document.getElementById('admin-view').innerText
+    }));
+    check('操作日志按 from/to 筛选无结果时展示空态',
+      (logsEmpty.rows === 0 || (logsEmpty.rows === 1 && logsEmpty.text.indexOf('暂无操作记录') !== -1)) &&
+      logsEmpty.text.indexOf('暂无操作记录') !== -1, logsEmpty);
+    await p3.page.click('#logs-filter [data-act="reset-logs"]');
+    await sleep(600);
     await shot(p3.page, 'admin-logs.png');
 
     // 超管：注册名单弹窗可选管理员角色；名单页提供批量导入 / 导出 CSV
@@ -522,6 +669,28 @@ function bearer(token) {
       securityView.text.slice(0, 240));
     await shot(p4.page, 'online-profile-security.png');
 
+    // 个人中心 · 我的信用：展示 credit 聚合与收到的评价列表
+    await p4.page.click('[data-profile-tab="credit"]');
+    await p4.page.waitForFunction(() => document.getElementById('profile-list').innerText.indexOf('MY CREDIT / 我的信用') !== -1, { timeout: 8000 });
+    await sleep(400);
+    const linMe = await apiJson('/api/auth/me', { headers: bearer(linToken) });
+    const linId = linMe.body && linMe.body.data && linMe.body.data.user ? linMe.body.data.user.id : '';
+    const linRatings = await apiJson('/api/ratings?userId=' + encodeURIComponent(linId), { headers: bearer(linToken) });
+    const linCredit = linRatings.body && linRatings.body.data ? linRatings.body.data.credit : null;
+    const creditView = await p4.page.evaluate(() => ({
+      text: document.getElementById('profile-list').innerText,
+      cards: document.querySelectorAll('#profile-list .rating-card').length
+    }));
+    check('个人中心「我的信用」卡片展示 avgScore / count / level 与收到的评价列表',
+      !!linCredit && linCredit.count >= 1 &&
+      creditView.text.indexOf('MY CREDIT / 我的信用') !== -1 &&
+      creditView.text.indexOf(Number(linCredit.avgScore).toFixed(1)) !== -1 &&
+      creditView.text.indexOf(linCredit.level) !== -1 &&
+      creditView.text.indexOf('共 ' + linCredit.count + ' 条评价') !== -1 &&
+      creditView.cards >= 1 && creditView.text.indexOf('E2E 对方评价测试') !== -1,
+      { credit: linCredit, cards: creditView.cards, text: creditView.text.slice(0, 260) });
+    await shot(p4.page, 'online-profile-credit.png');
+
     // 前台详情页：游客视角下匿名发布者只显示「匿名同学」
     const guestAnonList = await apiJson('/api/items?q=' + encodeURIComponent('E2E 匿名测试'));
     const guestAnonItem = guestAnonList.body && guestAnonList.body.data && guestAnonList.body.data.items
@@ -551,6 +720,36 @@ function bearer(token) {
     check('发布弹窗提供「匿名发布」勾选并提示管理员后台可见真实发布者',
       anonField.exists && anonField.type === 'checkbox' && anonField.label.indexOf('匿名发布') !== -1 &&
       anonField.label.indexOf('管理员') !== -1, anonField);
+
+    // v8 图片上传：在线选择本地图片先 POST /api/uploads，拿到 /uploads/... 静态 URL
+    const uploadPickerUi = await p4.page.evaluate(() => ({
+      fileInput: !!document.querySelector('#form-lost .image-picker .picker-file'),
+      dialogRole: (document.querySelector('.modal-root[role="dialog"]') || {}).getAttribute
+        ? document.querySelector('.modal-root[role="dialog"]').getAttribute('aria-modal') : null
+    }));
+    check('发布弹窗提供本地图片上传入口且弹窗具备 dialog 无障碍语义',
+      uploadPickerUi.fileInput && uploadPickerUi.dialogRole === 'true', uploadPickerUi);
+    const fileInput = await p4.page.$('#form-lost .picker-file');
+    await fileInput.uploadFile(UPLOAD_FIXTURE);
+    await p4.page.waitForFunction(() => {
+      const h = document.querySelector('#form-lost input[name="image"]');
+      return !!(h && h.value.indexOf('/uploads/') === 0);
+    }, { timeout: 10000 }).catch(() => null);
+    const uploadedUrl = await p4.page.evaluate(() => {
+      const picker = document.querySelector('#form-lost .image-picker');
+      const hidden = document.querySelector('#form-lost input[name="image"]');
+      return {
+        value: hidden ? hidden.value : '',
+        error: picker ? picker.getAttribute('data-upload-error') : null,
+        pickerValue: (window.CampusUI && window.CampusUI.pickerValue) ? window.CampusUI.pickerValue(document.querySelector('#form-lost'), 'image') : ''
+      };
+    });
+    check('在线选择本地图片后先上传并返回 /uploads/ 静态路径',
+      uploadedUrl.value.indexOf('/uploads/') === 0 && uploadedUrl.error !== '1' &&
+      uploadedUrl.pickerValue === uploadedUrl.value, uploadedUrl);
+    const staticImage = await apiJson(uploadedUrl.value || '/uploads/__missing__');
+    check('上传后的图片静态可达（GET /uploads/... 返回 200）', staticImage.status === 200, { url: uploadedUrl.value, status: staticImage.status });
+
     await p4.page.evaluate(() => {
       const f = document.querySelector('#form-lost');
       f.querySelector('[name="title"]').value = 'E2E 测试 · 丢失的蓝色水杯';
@@ -571,6 +770,14 @@ function bearer(token) {
       return j && j.data ? j.data.total : -1;
     });
     check('新发布条目已真正写入后端数据库', dbHit === 1, dbHit);
+    const publishedApi = await apiJson('/api/items?q=' + encodeURIComponent('E2E 测试'));
+    const publishedItem = publishedApi.body && publishedApi.body.data && publishedApi.body.data.items
+      ? publishedApi.body.data.items[0] : null;
+    const detailImgSrc = await p4.page.evaluate(() => Array.prototype.map.call(document.querySelectorAll('img'), function (i) { return i.getAttribute('src') || ''; }));
+    check('新发布条目 image 存为上传后的 /uploads/ 路径且详情页渲染该图',
+      !!publishedItem && publishedItem.image === uploadedUrl.value &&
+      detailImgSrc.some(function (s) { return s.indexOf(uploadedUrl.value) !== -1; }),
+      { image: publishedItem ? publishedItem.image : null, expected: uploadedUrl.value, imgs: detailImgSrc.slice(0, 6) });
 
     // 发布者编辑已发布内容（含匿名开关）
     const editEntry = await p4.page.evaluate(() => {
@@ -625,7 +832,7 @@ function bearer(token) {
     await p4.page.waitForSelector('.modal-root #form-edit', { timeout: 5000 });
     await p4.page.click('#form-edit input[name="anonymous"]');
     const anonCheckedNow = await p4.page.evaluate(() => !!document.querySelector('#form-edit input[name="anonymous"]').checked);
-    await p4.page.click('.modal-root [data-confirm]');
+    await clickConfirm(p4.page);
     await sleep(2600);
     const anonEditedApi = await apiJson('/api/items/' + encodeURIComponent(editedId));
     const anonEditedItem = anonEditedApi.body && anonEditedApi.body.data ? anonEditedApi.body.data.item : null;
@@ -644,6 +851,111 @@ function bearer(token) {
     });
     check('匿名化后的条目对游客隐藏真实发布者且不提供编辑入口',
       guestEditedView.masked && !guestEditedView.leaked && guestEditedView.hasEdit === false, guestEditedView);
+
+    // v8 留言双向回复：另一用户先留言，发布者在详情页点击「回复」提交 parentId
+    const firstMsgText = 'E2E 留言回复测试 · 请问找到了吗？';
+    const replyText = 'E2E 留言回复测试 · 已经找到啦';
+    const firstMsgRes = await apiJson('/api/items/' + encodeURIComponent(editedId) + '/messages', {
+      method: 'POST', headers: bearer(superToken), body: JSON.stringify({ text: firstMsgText })
+    });
+    await go(p4.page, BASE + '/detail.html?type=lost&id=' + encodeURIComponent(editedId), 2300);
+    await p4.page.waitForFunction(() => document.querySelectorAll('#detail-message-list .detail-msg').length >= 1, { timeout: 6000 }).catch(() => null);
+    await sleep(300);
+    const msgDiag = await p4.page.evaluate(async (id) => {
+      const r = await window.CampusAPI.get('/api/messages?itemId=' + encodeURIComponent(id));
+      return { ok: r.ok, status: r.status, count: r.data && r.data.messages ? r.data.messages.length : 0 };
+    }, editedId);
+    const msgSectionUi = await p4.page.evaluate(() => ({
+      section: !!document.getElementById('detail-messages'),
+      hostText: (document.getElementById('detail-message-list') || {}).innerText || '',
+      list: Array.prototype.map.call(document.querySelectorAll('#detail-message-list .detail-msg'), function (n) { return n.innerText; }),
+      replyBtns: document.querySelectorAll('#detail-message-list [data-msg-reply]').length,
+      live: (document.getElementById('detail-message-list') || {}).getAttribute
+        ? document.getElementById('detail-message-list').getAttribute('aria-live') : null
+    }));
+    check('详情页留言互动区展示留言者、内容与「回复」按钮',
+      !!(firstMsgRes.body && firstMsgRes.body.ok) && msgSectionUi.section && msgSectionUi.replyBtns >= 1 &&
+      msgSectionUi.live === 'polite' &&
+      msgSectionUi.list.some(function (r) { return r.indexOf('李婕') !== -1 && r.indexOf(firstMsgText) !== -1; }),
+      { msgRes: firstMsgRes.body, diag: msgDiag, ui: msgSectionUi, errors: p4.page.__errors.slice(-5) });
+
+    if (msgSectionUi.replyBtns === 0) {
+      check('留言回复弹窗与 parentId 写入后端', false, { diag: msgDiag, ui: msgSectionUi, errors: p4.page.__errors.slice(-5) });
+    } else {
+    await p4.page.click('#detail-message-list [data-msg-reply]');
+    await p4.page.waitForSelector('.modal-root #form-message', { timeout: 5000 });
+    const replyModal = await p4.page.evaluate(() => ({
+      head: (document.querySelector('.modal-root .modal-head') || {}).innerText || '',
+      dialog: !!document.querySelector('.modal-root[role="dialog"][aria-modal="true"][aria-label]'),
+      errorLive: (document.getElementById('message-error') || {}).getAttribute
+        ? document.getElementById('message-error').getAttribute('aria-live') : null
+    }));
+    check('回复弹窗展示回复上下文且具备无障碍 dialog / aria-live 语义',
+      replyModal.head.indexOf('回复 李婕') !== -1 && replyModal.dialog && replyModal.errorLive === 'polite', replyModal);
+    await p4.page.evaluate((t) => { document.querySelector('#form-message textarea[name="text"]').value = t; }, replyText);
+    await clickConfirm(p4.page);
+    await sleep(2600);
+    const replyView = await p4.page.evaluate((t) => {
+      const rows = Array.prototype.slice.call(document.querySelectorAll('#detail-message-list .detail-msg'));
+      return {
+        rows: rows.map(function (r) { return r.innerText; }),
+        replyRows: rows.filter(function (r) { return r.innerText.indexOf(t) !== -1; }),
+        isReply: rows.filter(function (r) { return r.classList.contains('is-reply'); }).length
+      };
+    }, replyText);
+    const threadApi = await apiJson('/api/messages?itemId=' + encodeURIComponent(editedId), { headers: bearer(linToken) });
+    const thread = threadApi.body && threadApi.body.data ? threadApi.body.data.messages : [];
+    const replyRow = thread.filter(function (m) { return m.parentId && String(m.body || '').indexOf(replyText) !== -1; })[0];
+    check('留言回复写入后端 parentId 且详情页展示「回复 李婕：」与层级样式（无重复展示）',
+      !!replyRow && replyRow.replyToName === '李婕' &&
+      replyView.replyRows.length === 1 && replyView.isReply >= 1 &&
+      replyView.rows.some(function (r) { return r.indexOf('回复 李婕：') !== -1 && r.indexOf(replyText) !== -1; }) &&
+      !replyView.rows.some(function (r) { return r.indexOf('林知夏：' + replyText) !== -1; }),
+      { replyRow: replyRow, view: replyView });
+    }
+
+    // v8 信用评价：终态条目参与者在详情页评价对方，提交后变为「已评价」
+    await go(p4.page, BASE + '/detail.html?type=idle&id=' + encodeURIComponent(v8ItemId), 2300);
+    const rateEntry = await p4.page.evaluate(() => {
+      const b = document.querySelector('#detail-actions [data-act="rate"]');
+      return { exists: !!b, text: b ? b.textContent.trim() : '' };
+    });
+    check('终态条目参与者在详情页可见「评价对方」按钮', rateEntry.exists && rateEntry.text === '评价对方', rateEntry);
+    await p4.page.click('#detail-actions [data-act="rate"]');
+    await p4.page.waitForSelector('.modal-root #form-rating', { timeout: 5000 });
+    const ratingModal = await p4.page.evaluate(() => {
+      const f = document.querySelector('#form-rating');
+      return {
+        stars: f.querySelectorAll('input[type="radio"][name="score"]').length,
+        commentMax: f.querySelector('textarea[name="comment"]').getAttribute('maxlength'),
+        dialog: !!document.querySelector('.modal-root[role="dialog"][aria-modal="true"][aria-label]'),
+        errorLive: (document.getElementById('rating-error') || {}).getAttribute
+          ? document.getElementById('rating-error').getAttribute('aria-live') : null
+      };
+    });
+    check('评价弹窗含 1–5 星单选与 ≤200 字评语，具备无障碍语义',
+      ratingModal.stars === 5 && ratingModal.commentMax === '200' &&
+      ratingModal.dialog && ratingModal.errorLive === 'polite', ratingModal);
+    await p4.page.evaluate(() => {
+      const f = document.querySelector('#form-rating');
+      f.querySelector('input[name="score"][value="4"]').checked = true;
+      f.querySelector('textarea[name="comment"]').value = 'E2E 前端评价测试';
+    });
+    await clickConfirm(p4.page);
+    await sleep(2600);
+    const ratedView = await p4.page.evaluate(() => ({
+      actions: document.getElementById('detail-actions').innerText,
+      hasBtn: !!document.querySelector('#detail-actions [data-act="rate"]')
+    }));
+    const ratedItemApi = await apiJson('/api/items/' + encodeURIComponent(v8ItemId), { headers: bearer(linToken) });
+    const ratedMy = ratedItemApi.body && ratedItemApi.body.data && ratedItemApi.body.data.item
+      ? ratedItemApi.body.data.item.myRating : null;
+    check('提交评价后变为「已评价（4 星）」且条目 myRating 写入后端',
+      !!ratedMy && ratedMy.score === 4 && ratedMy.comment === 'E2E 前端评价测试' &&
+      ratedView.actions.indexOf('已评价（4 星）') !== -1 &&
+      ratedView.actions.indexOf('E2E 前端评价测试') !== -1 && ratedView.hasBtn === false,
+      { myRating: ratedMy, actions: ratedView.actions.slice(0, 200) });
+    await shot(p4.page, 'online-detail-rated.png');
 
     // 在线接单（E01 若已被历史运行接单，则只校验状态，保证套件可重复运行）
     const e01Before = await apiJson('/api/items/E01');

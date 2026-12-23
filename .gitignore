@@ -7,6 +7,7 @@ backend/data/*.db-wal
 backend/data/*.db-shm
 backend/data/test-api.db*
 backend/data/backups/
+backend/data/uploads/
 
 # 临时文件 / 系统文件 / 日志
 ~$*

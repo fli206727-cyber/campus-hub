@@ -1,12 +1,17 @@
 <script setup>
 import { ref, computed } from 'vue'
-import { useRoute } from 'vue-router'
-import { useUserStore, useUiStore } from '../stores'
+import { useRoute, useRouter } from 'vue-router'
+import { useUserStore, useAuthStore, useDataStore, useUiStore, creditScore } from '../stores'
 
 const route = useRoute()
+const router = useRouter()
 const userStore = useUserStore()
+const authStore = useAuthStore()
+const dataStore = useDataStore()
 const ui = useUiStore()
 const navOpen = ref(false)
+
+const credit = computed(() => creditScore(userStore.session?.credit))
 
 const NAV = [
   { name: 'home', label: '首页' },
@@ -25,6 +30,18 @@ const activeName = computed(() => {
 })
 
 function closeNav() { navOpen.value = false }
+function doLogout() {
+  ui.confirm({
+    title: '退出登录？',
+    message: dataStore.online ? '退出后需重新登录才能发布与操作。' : '你的发布、收藏与积分都会安全保存在本机。',
+    confirmText: '退出登录',
+    onConfirm: async () => {
+      await authStore.logout()
+      closeNav()
+      if (route.name === 'profile') router.push('/')
+    }
+  })
+}
 </script>
 
 <template>
@@ -53,10 +70,14 @@ function closeNav() { navOpen.value = false }
           <svg class="icon-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 019.5 4 8.5 8.5 0 1020 14.5z"/></svg>
         </button>
         <span class="header-sep" aria-hidden="true"></span>
-        <RouterLink v-if="userStore.isLoggedIn" class="account-chip" to="/profile" @click="closeNav">
+        <RouterLink v-if="userStore.isLoggedIn" class="account-chip" to="/profile" @click="closeNav" :title="`${userStore.session.points} 积分 · 信用 ${credit.toFixed(1)}`">
           <span class="avatar-mini">{{ userStore.session.username.slice(0, 1) }}</span>
           <span class="account-name">{{ userStore.session.username }}</span>
+          <span class="account-stats">{{ userStore.session.points }} 分 · {{ credit.toFixed(1) }} 信用</span>
         </RouterLink>
+        <button v-if="userStore.isLoggedIn" type="button" class="icon-btn logout-btn" title="退出登录" aria-label="退出登录" @click="doLogout">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 21H5a2 2 0 01-2-2V5a2 2 0 012-2h4"/><path d="M16 17l5-5-5-5"/><path d="M21 12H9"/></svg>
+        </button>
         <RouterLink v-else class="account-chip account-chip--login" to="/login" @click="closeNav">登录 / 注册</RouterLink>
         <button type="button" class="menu-toggle" :aria-expanded="navOpen ? 'true' : 'false'" aria-controls="main-nav" aria-label="展开导航菜单" @click="navOpen = !navOpen">
           <span></span><span></span>

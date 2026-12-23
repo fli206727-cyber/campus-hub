@@ -55,10 +55,19 @@
   }
 
   /* ------------------------------ 图片与标记 ------------------------------ */
+  /** 统一处理上传后的 /uploads/ 路径：file:// 离线打开时指向本机后端，其余原样返回 */
+  function assetUrl(url) {
+    var s = String(url || '');
+    if (s.indexOf('/uploads/') === 0 && global.location && global.location.protocol === 'file:') {
+      return 'http://localhost:3001' + s;
+    }
+    return s;
+  }
+
   /** 所有图片统一经此渲染：失败时 CSS 渐变占位自动露出，不出现裂图 */
   function media(url, alt, className) {
     return '<div class="media ' + escapeHtml(className || '') + '">' +
-      '<img src="' + escapeHtml(url) + '" alt="' + escapeHtml(alt || '') + '" loading="lazy" decoding="async">' +
+      '<img src="' + escapeHtml(assetUrl(url)) + '" alt="' + escapeHtml(alt || '') + '" loading="lazy" decoding="async">' +
       '<span class="media-note" aria-hidden="true">校园生活志 · CAMPUS</span>' +
       '</div>';
   }
@@ -76,32 +85,38 @@
     var names = data.imageNames || {};
     var value = opt.value || '';
     var html = '<div class="image-picker" data-image-picker="' + escapeHtml(name) + '">' +
-      '<input type="hidden" name="' + escapeHtml(name) + '" value="' + escapeHtml(value) + '">' +
+      '<input type="hidden" name="' + escapeHtml(name) + '" value="' + escapeHtml(assetUrl(value)) + '">' +
       '<div class="picker-grid">';
-    // 拍照 / 上传磁贴
-    html += '<label class="picker-tile picker-tile--camera" title="拍照或从相册选择">' +
-      '<input type="file" accept="image/*" capture="environment" class="picker-file" tabindex="-1">' +
+    // 拍照 / 上传磁贴（已有上传图 / dataURL 时显示预览）
+    var hasCustomPhoto = !!value && (value.indexOf('/uploads/') === 0 || value.indexOf('data:image/') === 0);
+    html += '<label class="picker-tile picker-tile--camera' + (hasCustomPhoto ? ' has-photo' : '') + '" title="拍照或从相册选择" aria-label="拍照或上传图片">' +
+      '<input type="file" accept="image/*" capture="environment" class="picker-file" tabindex="-1" aria-label="选择本地图片">' +
+      (hasCustomPhoto ? '<img src="' + escapeHtml(assetUrl(value)) + '" alt="已选择的照片">' : '') +
       '<span class="picker-cam" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 8h3l1.5-2h7L17 8h3v11H4z"/><circle cx="12" cy="13" r="3.4"/></svg></span>' +
       '<span class="picker-name">拍照 / 上传</span></label>';
     Object.keys(images).forEach(function (k) {
-      var selected = value === images[k] ? ' is-selected' : '';
-      html += '<button type="button" class="picker-tile' + selected + '" data-value="' + escapeHtml(images[k]) + '" aria-pressed="' + (selected ? 'true' : 'false') + '">' +
-        '<img src="' + escapeHtml(images[k]) + '" alt="' + escapeHtml(names[k] || k) + '" loading="lazy">' +
+      var selected = assetUrl(value) === assetUrl(images[k]) ? ' is-selected' : '';
+      html += '<button type="button" class="picker-tile' + selected + '" data-value="' + escapeHtml(images[k]) + '" aria-pressed="' + (selected ? 'true' : 'false') + '" aria-label="选择图片：' + escapeHtml(names[k] || k) + '">' +
+        '<img src="' + escapeHtml(assetUrl(images[k])) + '" alt="' + escapeHtml(names[k] || k) + '" loading="lazy">' +
         '<span class="picker-name">' + escapeHtml(names[k] || k) + '</span></button>';
     });
     html += '</div><p class="picker-tip">可拍照、可从上方选一张，也可以不选（将使用默认配图）。</p></div>';
     return html;
   }
 
-  /** 在弹窗 root 内初始化所有图片选择器：选中态切换 + 拍照压缩 */
+  /** 在弹窗 root 内初始化所有图片选择器：选中态切换 + 拍照压缩 / 在线上传 */
   function bindImagePickers(root) {
     if (!root) return;
     var pickers = root.querySelectorAll('[data-image-picker]');
     Array.prototype.forEach.call(pickers, function (picker) {
       var hidden = picker.querySelector('input[type="hidden"]');
       var fileInput = picker.querySelector('.picker-file');
+      var tip = picker.querySelector('.picker-tip');
+      var defaultTip = tip ? tip.textContent : '';
       var tiles = picker.querySelectorAll('.picker-tile:not(.picker-tile--camera)');
       function select(tile) {
+        picker.removeAttribute('data-upload-error');
+        if (tip) tip.textContent = defaultTip;
         Array.prototype.forEach.call(tiles, function (t) {
           t.classList.remove('is-selected');
           t.setAttribute('aria-pressed', 'false');
@@ -114,39 +129,68 @@
           select(tile);
         });
       });
+      function showPhoto(src) {
+        hidden.value = src;
+        select(null);
+        var cam = picker.querySelector('.picker-tile--camera');
+        if (cam) {
+          cam.classList.add('has-photo');
+          var img = cam.querySelector('img');
+          if (!img) {
+            img = doc.createElement('img');
+            img.alt = '已拍摄的照片';
+            cam.insertBefore(img, cam.firstChild);
+          }
+          img.src = src;
+        }
+      }
       if (fileInput) {
         fileInput.addEventListener('change', function () {
           var file = fileInput.files && fileInput.files[0];
           if (!file) return;
           if (!/^image\//.test(file.type)) { toast('请选择图片文件', 'warn'); return; }
           compressImage(file, 720, 0.7, function (dataUrl) {
-            hidden.value = dataUrl;
-            select(null);
-            var cam = picker.querySelector('.picker-tile--camera');
-            if (cam) {
-              cam.classList.add('has-photo');
-              var img = cam.querySelector('img');
-              if (!img) {
-                img = doc.createElement('img');
-                img.alt = '已拍摄的照片';
-                cam.insertBefore(img, cam.firstChild);
+            var online = !!(global.CampusStore && global.CampusStore.isOnline()) &&
+              !!(global.CampusAPI && global.CampusAPI.post);
+            if (!online) { showPhoto(dataUrl); toast('照片已添加'); return; }
+            // 在线模式：先上传获取静态 URL，失败时清空隐藏值并禁止提交表单
+            global.CampusAPI.post('/api/uploads', { dataUrl: dataUrl }).then(function (res) {
+              if (!res.ok || !res.data || !res.data.url) {
+                hidden.value = '';
+                picker.setAttribute('data-upload-error', '1');
+                if (tip) tip.textContent = '图片上传失败，请重新选择或换一张';
+                fileInput.value = '';
+                toast((res && res.message) || '图片上传失败，请重试', 'error');
+                return;
               }
-              img.src = dataUrl;
-            }
-            toast('照片已添加');
+              showPhoto(assetUrl(res.data.url));
+              toast('照片已上传');
+            }).catch(function () {
+              hidden.value = '';
+              picker.setAttribute('data-upload-error', '1');
+              if (tip) tip.textContent = '图片上传失败，请重新选择或换一张';
+              toast('图片上传失败，请重试', 'error');
+            });
           }, function () { toast('照片处理失败，请换一张试试', 'warn'); });
         });
       }
     });
   }
 
-  /** 读取图片选择器最终值：拍照的 dataURL 或选中的默认图 URL */
+  /** 读取图片选择器最终值：拍照 / 上传的 URL 或选中的默认图 URL；上传失败返回 null */
   function pickerValue(root, name) {
     if (!root) return '';
     var picker = root.querySelector('[data-image-picker="' + name + '"]');
     if (!picker) return '';
+    if (picker.getAttribute('data-upload-error') === '1') return null;
     var hidden = picker.querySelector('input[type="hidden"]');
     return hidden ? hidden.value : '';
+  }
+
+  function pickerError(root, name) {
+    if (!root) return false;
+    var picker = root.querySelector('[data-image-picker="' + name + '"]');
+    return !!(picker && picker.getAttribute('data-upload-error') === '1');
   }
 
   /** 将图片文件压缩为 dataURL，避免超出 localStorage 容量 */
@@ -253,11 +297,22 @@
       '</div>';
     doc.body.appendChild(root);
     activeModal = root;
+    root._previousFocus = doc.activeElement;
     doc.body.classList.add('has-modal');
     requestAnimationFrame(function () { root.classList.add('is-open'); });
 
     function onKey(e) {
-      if (e.key === 'Escape') closeModal();
+      if (e.key === 'Escape') { e.preventDefault(); closeModal(); return; }
+      if (e.key !== 'Tab') return;
+      var list = focusable(root);
+      if (!list.length) return;
+      var first = list[0];
+      var last = list[list.length - 1];
+      if (e.shiftKey && (doc.activeElement === first || !root.contains(doc.activeElement))) {
+        e.preventDefault(); last.focus();
+      } else if (!e.shiftKey && (doc.activeElement === last || !root.contains(doc.activeElement))) {
+        e.preventDefault(); first.focus();
+      }
     }
     root._onKey = onKey;
     doc.addEventListener('keydown', onKey);
@@ -280,19 +335,34 @@
 
     bindImagePickers(root);
     if (opt.onOpen) opt.onOpen(root);
-    var first = root.querySelector('input, select, textarea');
-    if (first) global.setTimeout(function () { first.focus(); }, 80);
+    var first = focusable(root)[0];
+    if (first) global.setTimeout(function () { if (activeModal === root) first.focus(); }, 80);
     return root;
+  }
+
+  /** 取容器内可见、可 Tab 聚焦的元素（弹窗焦点陷阱用） */
+  function focusable(root) {
+    if (!root) return [];
+    var list = root.querySelectorAll('a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])');
+    return Array.prototype.filter.call(list, function (node) {
+      return node.getAttribute('aria-hidden') !== 'true' &&
+        (node.offsetWidth > 0 || node.offsetHeight > 0 || node.getClientRects().length > 0);
+    });
   }
 
   function closeModal() {
     if (!activeModal) return;
     var root = activeModal;
+    var prev = root._previousFocus;
     activeModal = null;
     doc.removeEventListener('keydown', root._onKey || function () {});
     doc.body.classList.remove('has-modal');
     root.classList.remove('is-open');
     global.setTimeout(function () { if (root.parentNode) root.parentNode.removeChild(root); }, 240);
+    // 关闭后焦点还原到触发元素（若紧接着打开了新弹窗则不抢焦点）
+    global.setTimeout(function () {
+      if (!activeModal && prev && typeof prev.focus === 'function' && doc.contains(prev)) prev.focus();
+    }, 0);
   }
 
   function confirm(options) {
@@ -454,7 +524,7 @@
     escapeHtml: escapeHtml, debounce: debounce,
     formatDate: formatDate, formatFullDate: formatFullDate, timeLeft: timeLeft,
     media: media, statusBadge: statusBadge, statusClass: statusClass, stars: stars,
-    imagePicker: imagePicker, pickerValue: pickerValue, compressImage: compressImage,
+    imagePicker: imagePicker, pickerValue: pickerValue, pickerError: pickerError, compressImage: compressImage, assetUrl: assetUrl,
     toast: toast, openModal: openModal, closeModal: closeModal, confirm: confirm,
     emptyState: emptyState, skeleton: skeleton, countUp: countUp,
     renderHeader: renderHeader, renderFooter: renderFooter,

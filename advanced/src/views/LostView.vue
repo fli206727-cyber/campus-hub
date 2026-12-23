@@ -66,22 +66,23 @@ function openPublish() {
   resetForm()
   showPublish.value = true
 }
-function submit() {
+async function submit() {
   Object.keys(errors).forEach((k) => delete errors[k])
   ;['title', 'place', 'desc', 'question', 'answer'].forEach((key) => {
     if (!String(form[key] || '').trim()) errors[key] = '这一项不能为空'
   })
   if (Object.keys(errors).length) { ui.toast('请把必填项补充完整', 'warn'); return }
-  const record = dataStore.addItem('lost', {
+  const record = await dataStore.addItem('lost', {
     kind: form.kind, category: form.category, title: form.title.trim(),
     place: form.place.trim(), reward: Number(form.reward) || 0,
-    desc: form.desc.trim(), image: form.image || SEED.images.card,
+    desc: form.desc.trim(), image: await dataStore.resolveImage(form.image || SEED.images.card),
     date: form.date || new Date().toISOString().slice(0, 10),
     question: form.question.trim(), answer: form.answer.trim(),
     tags: ['新发布', form.category], status: '待认领',
     anonymous: !!form.anonymous,
     owner: userStore.session.username, ownerId: userStore.session.id
   })
+  if (!record) return
   showPublish.value = false
   ui.toast('启事已发布，愿它早日物归原主')
   router.push({ name: 'detail', params: { type: 'lost', id: record.id } })

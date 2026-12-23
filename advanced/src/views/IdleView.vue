@@ -1,7 +1,7 @@
 <script setup>
 import { reactive, ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import { useRouter } from 'vue-router'
-import { useDataStore, useUserStore, useUiStore, SEED } from '../stores'
+import { useDataStore, useUserStore, useUiStore, creditScore, SEED } from '../stores'
 import FilterBar from '../components/FilterBar.vue'
 import ItemCard from '../components/ItemCard.vue'
 import Skeleton from '../components/Skeleton.vue'
@@ -62,27 +62,28 @@ function openPublish() {
   resetForm()
   showPublish.value = true
 }
-function submit() {
+async function submit() {
   Object.keys(errors).forEach((k) => delete errors[k])
   ;['title', 'place', 'desc'].forEach((key) => {
     if (!String(form[key] || '').trim()) errors[key] = '这一项不能为空'
   })
   if (Object.keys(errors).length) { ui.toast('请把必填项补充完整', 'warn'); return }
-  const record = dataStore.addItem('idle', {
+  const record = await dataStore.addItem('idle', {
     title: form.title.trim(), category: form.category, place: form.place.trim(),
     price: Number(form.price) || 1, deduct: Number(form.deduct) || 0.5,
-    desc: form.desc.trim(), image: form.image || SEED.images.book,
+    desc: form.desc.trim(), image: await dataStore.resolveImage(form.image || SEED.images.book),
     tags: ['新上架', form.category], status: '在售',
     anonymous: !!form.anonymous,
     owner: userStore.session.username, ownerId: userStore.session.id,
-    credit: userStore.session.credit || 5
+    credit: creditScore(userStore.session.credit)
   })
+  if (!record) return
   showPublish.value = false
   ui.toast('旧物已上架，等待有缘人')
   router.push({ name: 'detail', params: { type: 'idle', id: record.id } })
 }
-function toggleFavorite(id) {
-  const added = dataStore.toggleFavorite(id)
+async function toggleFavorite(id) {
+  const added = await dataStore.toggleFavorite(id)
   ui.toast(added ? '已放进我的收藏' : '已取消收藏')
 }
 </script>

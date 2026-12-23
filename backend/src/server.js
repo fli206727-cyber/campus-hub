@@ -7,7 +7,7 @@
  */
 const path = require('node:path');
 const express = require('express');
-const { db, initSchema } = require('./db');
+const { db, initSchema, UPLOADS_DIR } = require('./db');
 const { seedAll } = require('./seed');
 const { attachUser } = require('./middleware/auth');
 const { ApiError, ok } = require('./lib/http');
@@ -91,7 +91,10 @@ app.get('/api/meta/permissions', (req, res) => {
 // 8. 业务路由
 app.use('/api/auth', require('./routes/auth'));
 app.use('/api/users', require('./routes/users'));
+app.use('/api/uploads', require('./routes/uploads'));
 app.use('/api/items', require('./routes/items'));
+app.use('/api/ratings', require('./routes/ratings'));
+app.use('/api/messages', require('./routes/messages'));
 app.use('/api/feedback', require('./routes/feedback'));
 app.use('/api/admin', require('./routes/admin'));
 
@@ -105,13 +108,19 @@ app.use('/backend', (req, res) => {
   res.status(404).json({ ok: false, message: 'Not Found', code: 'NOT_FOUND' });
 });
 
-// 11. 同源托管前端页面（原生版 + 管理后台），http://localhost:3001/ 直接可用
+// 11. 上传图片静态服务（缓存 7 天，缺失文件直接 404）
+app.use('/uploads', express.static(UPLOADS_DIR, { maxAge: '7d', fallthrough: false }));
+
+// 12. 同源托管前端页面（原生版 + 管理后台），http://localhost:3001/ 直接可用
 app.use(express.static(ROOT, { index: 'index.html', extensions: ['html'] }));
 
-// 12. 统一错误处理
+// 13. 统一错误处理
 app.use((err, req, res, next) => { // eslint-disable-line no-unused-vars
   if (err instanceof ApiError) {
     return res.status(err.status).json({ ok: false, message: err.message, code: err.code });
+  }
+  if (err && (err.status === 404 || err.statusCode === 404)) {
+    return res.status(404).json({ ok: false, message: '图片不存在或已被删除', code: 'NOT_FOUND' });
   }
   if (err && err.type === 'entity.too.large') {
     return res.status(413).json({ ok: false, message: '提交内容过大（上限 6MB），请压缩图片后重试', code: 'PAYLOAD_TOO_LARGE' });

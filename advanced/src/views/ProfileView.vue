@@ -1,18 +1,24 @@
 <script setup>
-import { computed, ref, onMounted } from 'vue'
+import { computed, reactive, ref, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
-import { useDataStore, useUserStore, useWalletStore, useUiStore, formatDate } from '../stores'
+import { useDataStore, useUserStore, useAuthStore, useWalletStore, useUiStore, formatDate, creditScore, statusClass } from '../stores'
+import { get as apiGet } from '../api'
 import EmptyState from '../components/EmptyState.vue'
-import { statusClass } from '../stores'
+import AppModal from '../components/AppModal.vue'
 
 const router = useRouter()
 const dataStore = useDataStore()
 const userStore = useUserStore()
+const authStore = useAuthStore()
 const walletStore = useWalletStore()
 const ui = useUiStore()
 
 const tab = ref('publish')
 const user = computed(() => userStore.session)
+const credit = computed(() => creditScore(user.value?.credit))
+const renameOpen = ref(false)
+const renameForm = reactive({ username: '', reason: '' })
+const renameRequests = ref([])
 // 学生显示「学号」，校园员工 / 职能部门显示「工号」
 const idLabel = computed(() => (user.value && user.value.identity && user.value.identity !== 'student' ? '工号' : '学号'))
 
@@ -53,17 +59,39 @@ const TYPE_NAME = { lost: '失物', errand: '跑腿', idle: '闲置' }
 function detailTo(type, itemId) { return { name: 'detail', params: { type, id: itemId } } }
 function logout() {
   ui.confirm({
-    title: '退出登录？', message: '你的发布、收藏与积分都会安全保存在本机。',
+    title: '退出登录？',
+    message: dataStore.online ? '退出后需重新登录才能发布与操作。' : '你的发布、收藏与积分都会安全保存在本机。',
     confirmText: '退出登录',
-    onConfirm: () => { userStore.logout(); router.push('/') }
+    onConfirm: async () => {
+      await authStore.logout()
+      router.push('/')
+    }
   })
+}
+async function loadRenameRequests() {
+  if (!dataStore.online || !authStore.isLoggedIn) return
+  const res = await apiGet('/api/users/me')
+  if (res.ok && res.data) renameRequests.value = res.data.renameRequests || res.data.user?.renameRequests || []
+}
+function openRename() {
+  renameForm.username = user.value?.username || ''
+  renameForm.reason = ''
+  renameOpen.value = true
+}
+async function submitRename() {
+  const res = await authStore.requestRename(renameForm.username, renameForm.reason)
+  if (!res.ok) { ui.toast(res.message, 'warn'); return }
+  renameOpen.value = false
+  loadRenameRequests()
 }
 
 onMounted(() => {
   if (!userStore.isLoggedIn) {
     ui.toast('请先登录，再查看个人中心', 'warn')
     router.replace({ path: '/login', query: { redirect: '/profile' } })
+    return
   }
+  loadRenameRequests()
 })
 </script>
 
@@ -79,11 +107,12 @@ onMounted(() => {
         <div class="points">{{ user.points.toLocaleString('zh-CN') }}</div>
         <span class="points-label">AVAILABLE POINTS · 可用积分</span>
         <div class="profile-rating">
-          <span class="rating-text">信用 <b>{{ Number(user.credit).toFixed(1) }}</b></span>
+          <span class="rating-text">信用 <b>{{ credit.toFixed(1) }}</b><template v-if="user.credit && user.credit.count">（{{ user.credit.count }} 次评价）</template></span>
           <span class="stars" aria-label="信用星级">
-            <svg v-for="n in 5" :key="n" class="star" viewBox="0 0 24 24" :style="{ opacity: n <= Math.round(user.credit) ? 1 : .28 }"><path d="M12 2.6l2.9 5.9 6.5.9-4.7 4.6 1.1 6.5-5.8-3.1-5.8 3.1 1.1-6.5L2.6 9.4l6.5-.9z"/></svg>
+            <svg v-for="n in 5" :key="n" class="star" viewBox="0 0 24 24" :style="{ opacity: n <= Math.round(credit) ? 1 : .28 }"><path d="M12 2.6l2.9 5.9 6.5.9-4.7 4.6 1.1 6.5-5.8-3.1-5.8 3.1 1.1-6.5L2.6 9.4l6.5-.9z"/></svg>
           </span>
         </div>
+        <button v-if="dataStore.online" type="button" class="btn btn--quiet btn--sm profile-logout-btn" @click="openRename">申请改名</button>
         <button type="button" class="btn btn--quiet btn--sm profile-logout-btn" @click="logout">退出登录</button>
       </div>
     </section>
@@ -161,5 +190,24 @@ onMounted(() => {
         </div>
       </template>
     </div>
+
+    <div v-if="renameRequests.length" class="rename-notes">
+      <span class="eyebrow">RENAME REQUESTS · 改名申请</span>
+      <div v-for="r in renameRequests" :key="r.id" class="rename-row">
+        <span>{{ r.oldName }} → <b>{{ r.newName }}</b></span>
+        <span class="status-badge" :class="r.status === 'approved' ? 'is-done' : r.status === 'rejected' ? 'is-off' : 'is-wait'">{{ r.statusLabel }}</span>
+      </div>
+    </div>
   </div>
+
+  <AppModal
+    :open="renameOpen" title="申请修改姓名" subtitle="需管理员审核，通过后姓名与帖子署名同步更新。"
+    confirm-text="提交申请" eyebrow="RENAME · 改名"
+    @update:open="renameOpen = $event" @confirm="submitRename"
+  >
+    <form class="form-stack" novalidate @submit.prevent>
+      <label class="field"><span>新姓名</span><input v-model="renameForm.username" maxlength="20"></label>
+      <label class="field"><span>申请理由（可选）</span><textarea v-model="renameForm.reason" rows="3" maxlength="100" placeholder="例如：录入时姓名有误"></textarea></label>
+    </form>
+  </AppModal>
 </template>

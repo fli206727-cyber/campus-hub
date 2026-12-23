@@ -1,0 +1,71 @@
+# deploy/campus-hub.service — Linux systemd 单元示例（《校园生活志》）
+#
+# 用法：
+#   sudo cp deploy/campus-hub.service /etc/systemd/system/campus-hub.service
+#   # 按注释修改 User / WorkingDirectory / EnvironmentFile / ExecStart 中的 node 路径
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now campus-hub
+#   systemctl status campus-hub
+#   journalctl -u campus-hub -n 50
+#
+# 本单元采用「node 直启」：单实例 SQLite 由 systemd 直接守护，不叠加 PM2 daemon 双层守护。
+# 若统一用 PM2 管理，可把 ExecStart 换成下方 pm2-runtime 前台行（注意同步放宽 ProtectHome）。
+
+[Unit]
+Description=Campus Hub Backend (Node.js / Express / SQLite)
+# Documentation=file:///opt/campus-hub/backend/README.md   # 有实际路径时可启用
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+
+# TODO 替换为无登录权限的专用运行用户与组（先创建：
+#   sudo useradd -r -s /usr/sbin/nologin campus-hub
+# 并确保该用户对 <仓库根>/backend/data 有读写权限，SQLite WAL 模式需要写目录）
+User=campus-hub
+Group=campus-hub
+
+# TODO 替换为仓库根目录绝对路径（须与 nginx.conf 中的 root 一致）
+WorkingDirectory=/opt/campus-hub
+
+Environment=NODE_ENV=production
+Environment=PORT=3001
+
+# 生产密钥：写入独立文件并限制权限（JWT_SECRET 缺失时后端打印 [启动失败] 并 exit 1）
+#   sudo umask 077
+#   printf 'JWT_SECRET=%s\n' "$(openssl rand -hex 32)" | sudo tee /etc/campus-hub.env
+# 可按需补充 CAMPUS_DB / CAMPUS_BACKUP_DIR 覆盖数据库与备份目录。
+# 行首 '-' 表示文件缺失时 systemd 不报错，但后端会拒绝启动。
+EnvironmentFile=-/etc/campus-hub.env
+
+# node 绝对路径以 `which node` 为准（NVM 安装的 Node 必须写绝对路径，避免 systemd PATH 找不到）
+ExecStart=/usr/bin/node --no-warnings backend/src/server.js
+
+# PM2 备用方案：pm2-runtime 前台阻塞、信号直通，配合 deploy/ecosystem.config.cjs
+# 启用时请改用可写目录（如 Environment=PM2_HOME=/var/lib/campus-hub-pm2 并建目录授权），
+# 或移除下方 ProtectHome=true，否则 PM2 无法写 ~/.pm2
+# ExecStart=/usr/bin/pm2-runtime start deploy/ecosystem.config.cjs --env production
+
+Restart=always
+RestartSec=3
+KillSignal=SIGTERM
+TimeoutStopSec=10
+
+# 日志进 journald：journalctl -u campus-hub -f（应用日志也可看 deploy/logs/*.log 若由 PM2 启动）
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=campus-hub
+
+# 资源上限（与 ecosystem max_memory_restart=256M 对齐并留余量）
+MemoryMax=320M
+LimitNOFILE=65535
+
+# 基础加固
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

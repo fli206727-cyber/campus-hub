@@ -13,6 +13,7 @@ const { authRequired, requirePerm, isAdmin } = require('../middleware/auth');
 const { ROLES, ROLE_LABELS, can } = require('../lib/roles');
 const { TYPES, STATUSES, PRICING, ROSTER_KINDS } = require('../lib/constants');
 const pricing = require('../lib/pricing');
+const { serializeRating } = require('../lib/ratings');
 const { tx, addLedger, audit } = require('../lib/tx');
 
 const router = express.Router();
@@ -65,7 +66,25 @@ router.get('/stats', requirePerm('admin:stats:view'), wrap((req, res) => {
       roster: rosterStats(),
       renames: {
         pending: db.prepare("SELECT COUNT(*) AS n FROM rename_requests WHERE status = 'pending'").get().n
-      }
+      },
+      ratings: (function () {
+        const r = db.prepare('SELECT COUNT(*) AS n, COALESCE(SUM(score), 0) AS s FROM ratings').get();
+        return { total: r.n, avgScore: r.n ? Number((r.s / r.n).toFixed(1)) : null };
+      })(),
+      daily: (function () {
+        const days = [];
+        for (let i = 6; i >= 0; i -= 1) {
+          days.push(new Date(Date.now() - i * 86400000).toISOString().slice(0, 10));
+        }
+        const cnt = (table, d) => db.prepare('SELECT COUNT(*) AS n FROM ' + table + ' WHERE created_at LIKE ?').get(d + '%').n;
+        return days.map((d) => ({
+          date: d,
+          items: cnt('items', d),
+          users: cnt('users', d),
+          feedback: cnt('feedback', d),
+          ratings: cnt('ratings', d)
+        }));
+      })()
     },
     recent: {
       // 管理后台可见匿名条目的真实发布者，便于审核与追责
@@ -545,12 +564,33 @@ router.delete('/items/:id', requirePerm('admin:moderate'), wrap((req, res) => {
 
 /* ------------------------------ 反馈处理 ------------------------------ */
 
+/** 通用日期区间过滤（from / to 均为 YYYY-MM-DD，按 created_at 闭区间过滤） */
+function dateRangeWhere(query, column) {
+  const where = [];
+  const params = [];
+  [['from', '>='], ['to', '<=']].forEach((pair) => {
+    const key = pair[0];
+    const value = String(query[key] || '').trim();
+    if (!value) return;
+    const parsed = Date.parse(value + 'T00:00:00.000Z');
+    const valid = /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(parsed) &&
+      new Date(parsed).toISOString().slice(0, 10) === value;
+    if (!valid) throw new ApiError(400, key + ' 需为 YYYY-MM-DD 格式', 'INVALID_DATE');
+    where.push(column + ' ' + pair[1] + ' ?');
+    params.push(pair[1] === '>=' ? value + 'T00:00:00.000Z' : value + 'T23:59:59.999Z');
+  });
+  return { where, params };
+}
+
 const FEEDBACK_STATUSES = ['待处理', '处理中', '已回复', '已关闭'];
 
 router.get('/feedback', requirePerm('admin:feedback:manage'), wrap((req, res) => {
   const where = [];
   const params = [];
   if (req.query.status) { where.push('status = ?'); params.push(String(req.query.status)); }
+  const range = dateRangeWhere(req.query, 'created_at');
+  where.push(...range.where);
+  params.push(...range.params);
   const whereSql = where.length ? 'WHERE ' + where.join(' AND ') : '';
   const rows = db.prepare('SELECT * FROM feedback ' + whereSql + ' ORDER BY created_at DESC LIMIT 200').all(...params);
   ok(res, { feedback: rows.map(require('./feedback').serialize) });
@@ -579,6 +619,14 @@ router.patch('/feedback/:id', requirePerm('admin:feedback:manage'), wrap((req, r
   ok(res, { feedback: require('./feedback').serialize(fresh) }, '反馈已处理');
 }));
 
+/* ------------------------------ 评价审核 ------------------------------ */
+
+router.get('/ratings', requirePerm('admin:moderate'), wrap((req, res) => {
+  const total = db.prepare('SELECT COUNT(*) AS n FROM ratings').get().n;
+  const rows = db.prepare('SELECT * FROM ratings ORDER BY created_at DESC, id DESC LIMIT 200').all();
+  ok(res, { ratings: rows.map((r) => serializeRating(r, { includeTo: true })), total });
+}));
+
 /* ------------------------------ 审计日志 ------------------------------ */
 
 function logRow(r) {
@@ -591,7 +639,9 @@ function logRow(r) {
 
 router.get('/logs', requirePerm('admin:logs:view'), wrap((req, res) => {
   const limit = intParam(req.query.limit, 50, 1, 200);
-  const rows = db.prepare('SELECT * FROM audit_logs ORDER BY created_at DESC LIMIT ?').all(limit);
+  const range = dateRangeWhere(req.query, 'created_at');
+  const whereSql = range.where.length ? 'WHERE ' + range.where.join(' AND ') : '';
+  const rows = db.prepare('SELECT * FROM audit_logs ' + whereSql + ' ORDER BY created_at DESC LIMIT ?').all(...range.params, limit);
   ok(res, { logs: rows.map(logRow) });
 }));
 

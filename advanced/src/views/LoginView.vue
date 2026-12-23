@@ -1,14 +1,15 @@
 <script setup>
 import { reactive, ref, computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { useUserStore, useUiStore } from '../stores'
+import { useAuthStore, useUiStore } from '../stores'
 
 const route = useRoute()
 const router = useRouter()
-const userStore = useUserStore()
+const authStore = useAuthStore()
 const ui = useUiStore()
 
 const tab = ref('login')
+const submitting = ref(false)
 const errors = reactive({})
 const loginForm = reactive({ username: '', password: '' })
 const registerForm = reactive({ username: '', studentId: '', confirmId: '' })
@@ -23,36 +24,50 @@ function switchTab(name) {
   tab.value = name
   Object.keys(errors).forEach((k) => delete errors[k])
 }
-function submitLogin() {
+async function submitLogin() {
   Object.keys(errors).forEach((k) => delete errors[k])
   if (!loginForm.username.trim()) errors.username = '请填写姓名或学号'
   if (!loginForm.password.trim()) errors.password = '请填写密码'
   if (Object.keys(errors).length) return
-  const res = userStore.login(loginForm.username, loginForm.password)
-  if (!res.ok) {
-    errors.password = res.message
-    ui.toast(res.message, 'error')
-    return
+  submitting.value = true
+  try {
+    const res = await authStore.login(loginForm.username, loginForm.password)
+    if (!res.ok) {
+      errors.password = res.message
+      ui.toast(res.message, 'error')
+      return
+    }
+    ui.toast(`欢迎回来，${res.user.username}`)
+    router.push(redirect.value)
+  } finally {
+    submitting.value = false
   }
-  ui.toast(`欢迎回来，${res.user.username}`)
-  router.push(redirect.value)
 }
-function submitRegister() {
+async function submitRegister() {
   Object.keys(errors).forEach((k) => delete errors[k])
   if (!registerForm.username.trim()) errors.username = '请填写姓名'
   if (!registerForm.studentId.trim()) errors.studentId = '请填写学号 / 工号'
   else if (!/^\d{11}$/.test(registerForm.studentId)) errors.studentId = '学号 / 工号应为 11 位数字'
   if (registerForm.confirmId !== registerForm.studentId) errors.confirmId = '两次输入的学号 / 工号不一致'
   if (Object.keys(errors).length) return
-  const res = userStore.register({ username: registerForm.username, studentId: registerForm.studentId })
-  if (!res.ok) {
-    // 未在注册名单 / 姓名与学号不匹配：把原因标在学号 / 工号输入框下方
-    errors.studentId = res.message
-    ui.toast(res.message, 'error')
-    return
+  submitting.value = true
+  try {
+    const res = await authStore.register({
+      username: registerForm.username,
+      studentId: registerForm.studentId,
+      password: registerForm.studentId
+    })
+    if (!res.ok) {
+      // 未在注册名单 / 姓名与学号不匹配：把原因标在学号 / 工号输入框下方
+      errors.studentId = res.message
+      ui.toast(res.message, 'error')
+      return
+    }
+    ui.toast(res.message || '注册成功，赠送 70 积分')
+    router.push(redirect.value)
+  } finally {
+    submitting.value = false
   }
-  ui.toast('注册成功，赠送 70 积分')
-  router.push(redirect.value)
 }
 </script>
 
@@ -79,7 +94,7 @@ function submitRegister() {
       <form v-if="tab === 'login'" class="auth-form" novalidate @submit.prevent="submitLogin">
         <label class="field" :class="{ 'has-error': errors.username }"><span>姓名 / 学号 / 工号</span><input v-model="loginForm.username" autocomplete="username" placeholder="例如：李婕"><small class="field-error">{{ errors.username }}</small></label>
         <label class="field" :class="{ 'has-error': errors.password }"><span>密码</span><input v-model="loginForm.password" type="password" autocomplete="current-password" placeholder="默认密码即学号 / 工号"><small class="field-error">{{ errors.password }}</small></label>
-        <button type="submit" class="btn btn--primary">登录校园生活志</button>
+        <button type="submit" class="btn btn--primary" :disabled="submitting">登录校园生活志</button>
         <p class="auth-form-note">仅限本校在册学生与教职工：姓名需与 11 位学号 / 工号一致。还没有账号？<button type="button" class="text-link" style="border:0;background:transparent" @click="switchTab('register')">注册一个新账号</button>，立得 70 积分。</p>
       </form>
 
@@ -87,7 +102,7 @@ function submitRegister() {
         <label class="field" :class="{ 'has-error': errors.username }"><span>姓名</span><input v-model="registerForm.username" placeholder="你的真实姓名"><small class="field-error">{{ errors.username }}</small></label>
         <label class="field" :class="{ 'has-error': errors.studentId }"><span>学号 / 工号（11 位，即密码）</span><input v-model="registerForm.studentId" inputmode="numeric" maxlength="11" placeholder="11 位数字"><small class="field-error">{{ errors.studentId }}</small></label>
         <label class="field" :class="{ 'has-error': errors.confirmId }"><span>确认学号 / 工号</span><input v-model="registerForm.confirmId" inputmode="numeric" maxlength="11" placeholder="再输入一次学号 / 工号"><small class="field-error">{{ errors.confirmId }}</small></label>
-        <button type="submit" class="btn btn--primary">注册并领取 70 积分</button>
+        <button type="submit" class="btn btn--primary" :disabled="submitting">注册并领取 70 积分</button>
         <p class="auth-form-note">仅限本校在册学生与教职工注册：姓名需与 11 位学号 / 工号一致（快递员、保洁员、保安等校园员工使用工号，管理员使用专属工号）。若无法注册，请联系辅导员、所在学院或相关职能部门（管理员）核对名单。注册后密码默认为学号 / 工号，可在演示环境直接使用。</p>
       </form>
     </section>

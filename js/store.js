@@ -746,14 +746,58 @@
     return row;
   }
 
-  /** 给发布者留言：在线走 /api/items/:id/messages，离线写本地 */
-  function leaveMessage(item, text) {
+  /** 离线缓存中取某个条目的留言串（在线时由 /api/messages?itemId= 获取） */
+  function itemMessages(itemId) {
+    var key = String(itemId);
+    return messages().filter(function (m) { return String(m.itemId || '') === key; }).reverse();
+  }
+
+  /**
+   * 给发布者留言 / 回复某条留言：在线走 /api/items/:id/messages，离线写本地
+   * @param parentId 可选，回复的父留言 ID
+   * @param replyToName 可选，被回复者姓名（离线上下文展示）
+   */
+  function leaveMessage(item, text, parentId, replyToName) {
     return ensureReady().then(function (online) {
-      var payload = { itemId: item.id, itemTitle: item.title, from: (currentUser() || {}).username || '同学', text: text };
+      var me = currentUser() || {};
+      var body = { text: text };
+      if (parentId) body.parentId = parentId;
+      var payload = {
+        itemId: item.id, itemTitle: item.title, from: me.username || '同学',
+        text: text, senderName: me.username || '同学'
+      };
+      if (parentId) {
+        payload.parentId = parentId;
+        payload.replyToName = replyToName || '';
+      }
       if (!online) { addMessage(payload); return { ok: true }; }
-      return api().post('/api/items/' + encodeURIComponent(item.id) + '/messages', { text: text }).then(function (res) {
+      return api().post('/api/items/' + encodeURIComponent(item.id) + '/messages', body).then(function (res) {
         if (res.ok) addMessage(payload);
         return res;
+      });
+    });
+  }
+
+  /** 终态条目信用评价：在线提交 POST /api/items/:id/rating */
+  function rateItem(itemId, score, comment) {
+    return ensureReady().then(function (online) {
+      if (!online) return { ok: false, message: '离线演示模式暂不支持信用评价，请连接后端后重试' };
+      var body = { score: Number(score) };
+      var note = String(comment || '').trim();
+      if (note) body.comment = note;
+      return api().post('/api/items/' + encodeURIComponent(itemId) + '/rating', body).then(function (res) {
+        if (res.status === 0) return { ok: false, message: '无法连接后端服务，请稍后重试' };
+        if (!res.ok) return { ok: false, code: res.code || '', message: res.message || '评价提交失败' };
+        // 回写本地缓存的 myRating，保证随后页面刷新时立即显示「已评价」
+        return api().get('/api/items/' + encodeURIComponent(itemId)).then(function (fresh) {
+          if (fresh && fresh.ok && fresh.data && fresh.data.item) applyServerItem(fresh.data.item);
+          return {
+            ok: true,
+            rating: res.data && res.data.rating,
+            credit: res.data && res.data.credit,
+            message: res.message || '评价已提交'
+          };
+        });
       });
     });
   }
@@ -822,9 +866,10 @@
     ledger: ledger, addPoints: addPoints, spendPoints: spendPoints, creditUser: creditUser,
     favorites: favorites, isFavorite: isFavorite, toggleFavorite: toggleFavorite, setFavorite: setFavorite,
     feedback: feedback, addFeedback: addFeedback, submitFeedback: submitFeedback,
-    messages: messages, addMessage: addMessage, leaveMessage: leaveMessage, markMessageRead: markMessageRead,
+    messages: messages, addMessage: addMessage, itemMessages: itemMessages, leaveMessage: leaveMessage, markMessageRead: markMessageRead,
+    rateItem: rateItem,
     getTheme: getTheme, setTheme: setTheme,
     stats: stats, search: search, uid: uid,
-    isOnline: isOnline, syncFromServer: syncFromServer
+    isOnline: isOnline, ensureReady: ensureReady, syncFromServer: syncFromServer
   };
 })(window);

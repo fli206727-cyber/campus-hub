@@ -41,9 +41,9 @@ npm start                  # 启动服务
 npm run dev                # 启动并监听文件变化（node --watch）
 npm run seed -- --reset    # 清空业务表并重建种子数据（谨慎，会清掉在线模式下的改动）
 npm run backup             # 在线备份数据库到 backend/data/backups/
-npm test                   # 接口与权限回归测试（272 项，使用独立测试库 test-api.db，不污染正式数据）
+npm test                   # 接口与权限回归测试（310 项，使用独立测试库 test-api.db，不污染正式数据）
 npm i --no-save puppeteer-core   # 仅首次跑端到端测试需要（不写入 package.json，不下载浏览器）
-node test/e2e.js           # 真实浏览器端到端测试（需先 npm start；使用本机 Chrome）
+node test/e2e.js           # 真实浏览器端到端测试（85 项，需先 npm start；使用本机 Chrome）
 ```
 
 ---
@@ -132,8 +132,9 @@ node test/e2e.js           # 真实浏览器端到端测试（需先 npm start�
 | `ledger` | 积分流水 | id、user_id、delta、title、type、balance、ref |
 | `favorites` | 收藏 | user_id + item_id 联合主键 |
 | `feedback` | 反馈 | id、user_id、name、contact、type、content、status、reply |
-| `messages` | 站内消息 | id、user_id、title、body、read |
+| `messages` | 站内消息（含留言与回复） | id、user_id、title、body、read、parent_id（父留言）、item_id（关联条目）、sender_id、sender_name（发送者）、reply_to_name（被回复人） |
 | `audit_logs` | 审计日志 | id、actor_id、actor_name、actor_role、action、target_type、target_id、detail |
+| `ratings` | 信用评价 | id、item_id、from_user_id、to_user_id、score（1–5）、comment、created_at，`UNIQUE(item_id, from_user_id)`（每人每单一次） |
 
 > `items.extra` 保存与前端字段一致的可扩展数据：`kind`（拾物/寻物）、`tags`、`question`、`answer`、`deadline`、`deadlineHours`、`deduct`、`credit`、`acceptedBy`、`claimedBy`、`buyer` 等。接口返回的字段名与前端种子数据保持一致，前端无需改动渲染代码。
 
@@ -158,14 +159,15 @@ node test/e2e.js           # 真实浏览器端到端测试（需先 npm start�
 | 方法 | 路径 | 权限 | 说明 |
 |---|---|---|---|
 | GET | `/api/items?type=&category=&status=&q=&ownerId=&page=&limit=` | 公开 | 列表、筛选、关键词搜索、分页。`ownerId` 过滤口径：仅发布者本人或管理员可列出其全部条目（含匿名）；游客与其他用户只能看到该发布者的非匿名条目（匿名条目不能被按 `ownerId` 反查） |
-| GET | `/api/items/:id` | 公开 | 详情（登录时附带 `favorited`） |
+| GET | `/api/items/:id` | 公开 | 详情（登录时附带 `favorited` 与 `myRating: { score, comment } | null`，公开列表同样附带 `myRating`，不泄露他人评分明细） |
 | POST | `/api/items` | 登录 | 发布；状态由服务端按类型设定，客户端传入的 `status` 会被忽略；传 `anonymous: true` 为匿名发布 |
 | PATCH | `/api/items/:id` | 本人或管理员 | 修改标题 / 描述 / 分类 / 地点 / 图片 / 悬赏 / 价格 / 问答 / `anonymous`（切换匿名）等；普通用户不能直接改状态 |
-
-> **匿名发布口径**：`items.anonymous = 1` 的条目在公开列表、详情、搜索、收藏夹、状态动作返回中对游客与其他用户显示 `owner: '匿名同学'`、`ownerId: null`，且公开搜索 `q` 不会按真实发布者姓名命中匿名条目；`GET /api/items?ownerId=` 也只有发布者本人或管理员能看到匿名条目（游客与其他用户只能列出该发布者的非匿名条目，不能按 `ownerId` 枚举匿名内容）；发布者本人与管理员调用公开接口时仍返回真实 `owner` / `ownerId`。管理后台 `GET /api/admin/items` 始终返回真实发布者并附带 `ownerStudentId` / `ownerIdentity` / `ownerIdentityLabel`，可按真实姓名搜索，并可用 `anonymous=1` 只看匿名条目。
 | DELETE | `/api/items/:id` | 本人或管理员 | 删除条目 |
 | POST | `/api/items/:id/actions` | 登录 | 状态机动作：`{ action, answer?, usePoints? }` |
-| POST | `/api/items/:id/messages` | 登录 | 给发布者留言，写入对方站内消息；同一 `IP|用户` 10 分钟最多 40 次，超限 `429 TOO_MANY_REQUESTS` + `Retry-After` |
+| POST | `/api/items/:id/messages` | 登录 | 给发布者留言，写入对方站内消息；同一 `IP|用户` 10 分钟最多 40 次，超限 `429 TOO_MANY_REQUESTS` + `Retry-After`。v8 起支持 `{ text, parentId? }`：带 `parentId` 为回复该条目下的指定留言，仅原留言接收人 / 条目发布者 / 已完成方参与者 / 管理员可回复（否则 `403 REPLY_FORBIDDEN`），父留言不存在或不属于该条目返回 `400 INVALID_PARENT`；留言写入 `item_id / sender_id / sender_name` |
+| POST | `/api/items/:id/rating` | 登录 | 提交信用评价：`{ score（1–5 整数）, comment?（≤200 字） }`；仅已完成条目（失物已归还 / 跑腿已完成 / 闲置已售）的交易双方可评价，每人每单一次、禁止自评；返回 `{ rating, credit }`；未完成 `409 NOT_COMPLETED`、非参与者 `403 NOT_PARTICIPANT`、重复 `409 ALREADY_RATED`、非法评分 `400 INVALID_SCORE` |
+
+> **匿名发布口径**：`items.anonymous = 1` 的条目在公开列表、详情、搜索、收藏夹、状态动作返回中对游客与其他用户显示 `owner: '匿名同学'`、`ownerId: null`，且公开搜索 `q` 不会按真实发布者姓名命中匿名条目；`GET /api/items?ownerId=` 也只有发布者本人或管理员能看到匿名条目（游客与其他用户只能列出该发布者的非匿名条目，不能按 `ownerId` 枚举匿名内容）；发布者本人与管理员调用公开接口时仍返回真实 `owner` / `ownerId`。管理后台 `GET /api/admin/items` 始终返回真实发布者并附带 `ownerStudentId` / `ownerIdentity` / `ownerIdentityLabel`，可按真实姓名搜索，并可用 `anonymous=1` 只看匿名条目。
 
 **状态机**
 
@@ -179,6 +181,18 @@ node test/e2e.js           # 真实浏览器端到端测试（需先 npm start�
 | errand | `cancel`（发布者 / 接单人 / 管理员） | 待接单 / 进行中 → 已取消 | 托管 `escrow` 全额退回发布者 |
 | idle | `buy`（非发布者，`usePoints` 须等于服务端计算的抵扣积分） | 在售 → 已售 | 买家 − `pointsDue`，卖家 + `pointsDue`（同额转移）；线下补 `price × (1 − deduct)`；平台手续费 0% |
 | idle | `off` / `on`（发布者 / 管理员） | 在售 ⇄ 已下架 | — |
+
+### 图片上传与信用评价 / 站内消息（v8）
+
+| 方法 | 路径 | 权限 | 说明 |
+|---|---|---|---|
+| POST | `/api/uploads` | 登录 | 图片上传落盘：`{ dataUrl }`（仅 png / jpeg / jpg / webp / gif 的 base64 dataURL，解码后 ≤ 2MB），写入 `backend/data/uploads/<id>.<ext>`，返回 `{ url: '/uploads/<文件名>', size }`；同一 `IP|用户` 10 分钟最多 30 次（`429 TOO_MANY_REQUESTS` + `Retry-After`）；非法格式 `400 INVALID_IMAGE`、超限 `413 IMAGE_TOO_LARGE` |
+| GET | `/uploads/<文件名>` | 公开 | 上传图片静态访问（`maxAge: 7d`，`fallthrough: false`），文件不存在返回 JSON 404 |
+| GET | `/api/ratings?userId=&itemId=&fromUserId=` | 公开 | 信用评价列表（按 `created_at DESC`，最多 200 条）；`userId` / `itemId` / `fromUserId` 可任意组合过滤；传 `userId` 时按 `to_user_id` 过滤并同时返回 `credit: { avgScore, count, level }`，不传则返回 `{ ratings }`；每条含 `id / itemId / itemTitle / score / comment / createdAt / fromId / toId / fromName`；匿名条目对游客、其他用户隐藏评价者姓名（`fromName: '匿名同学'`），管理员 / 评价者本人 / 交易参与者可见真实姓名 |
+| GET | `/api/messages?itemId=` | 登录 | 当前用户站内消息；传 `itemId` 仅返回该条目关联留言；每条含 `id / title / body / read / createdAt / parentId / itemId / senderId / senderName / replyToName / parentSenderName`（旧消息对应字段为 `null`） |
+
+> **信用聚合 `credit`**：`toUser()` 与 `GET /api/ratings?userId=` 返回 `{ avgScore, count, level }`；无评价时 `avgScore: null / count: 0 / level: '暂无评价'`，有评价按均分取 `≥4.5 优秀`、`≥3.5 良好`、`≥2.5 一般`、其余 `待提升`。`GET /api/items/:id` 与公开列表在登录时附带 `myRating: { score, comment }`（当前用户对该条目的评价，未评为 `null`，不泄露他人评分明细）。
+> **匿名条目下的评价保护**：评价对象本身 `fromId` / `toId` 保留用于判断「我是否已评过」，仅在匿名条目场景隐藏非授权访问者的 `fromName`。
 
 > 删除条目（本人或管理员）：尚未结算的托管 `escrow` 退回发布者；管理员强制修改状态（`PATCH /api/admin/items/:id`）不触发任何结算，托管保持不变。
 
@@ -202,7 +216,7 @@ node test/e2e.js           # 真实浏览器端到端测试（需先 npm start�
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/api/users/me` | 资料 + 积分流水 + 收藏 + 消息 + 我的改名申请 `renameRequests`（前端同步用） |
+| GET | `/api/users/me` | 资料（含信用聚合 `credit: { avgScore, count, level }`）+ 积分流水 + 收藏 + 消息 + 我的改名申请 `renameRequests`（前端同步用） |
 | PATCH | `/api/users/me`（别名 `POST /api/users/me/rename`） | **提交改名申请**（不立即生效，需管理员审核通过）：`{ username, reason? }`；与当前姓名相同 `400 SAME_USERNAME`，与名单内其他人员重名 `409 DUPLICATE_ROSTER_NAME`，users 内重名 `409 DUPLICATE_USERNAME`，已有待审核申请 `409 PENDING_RENAME_EXISTS` |
 | GET | `/api/users/me/renames` | 我的改名申请列表（最近 20 条） |
 | POST | `/api/users/me/password` | 修改密码：`{ oldPassword, newPassword }`（原密码错误 `400 BAD_PASSWORD`，新密码 6–32 位） |
@@ -223,7 +237,7 @@ node test/e2e.js           # 真实浏览器端到端测试（需先 npm start�
 
 | 方法 | 路径 | 所需权限 | 说明 |
 |---|---|---|---|
-| GET | `/api/admin/stats` | `admin:stats:view` | 用户 / 内容 / 积分 / 反馈 / 注册名单 / 待审核改名（`renames.pending`）统计 + 最近内容（含匿名条目真实发布者）与日志 |
+| GET | `/api/admin/stats` | `admin:stats:view` | 用户 / 内容 / 积分 / 反馈 / 注册名单 / 待审核改名（`renames.pending`）/ 信用评价（`ratings: { total, avgScore }`）统计、近 7 日趋势数组 `daily[{ date, items, users, feedback, ratings }]` + 最近内容（含匿名条目真实发布者）与日志 |
 | GET | `/api/admin/users?q=&role=&identity=&status=&page=&limit=` | `admin:user:manage` | 用户列表（含发布数、身份 `identity` 与具体身份，不含密码哈希）；`identity` 取 `student` / `staff` / `admin`，可与 `role` 组合筛选；返回体额外带 `roster: { total, used, unused }` 供「待注册提示」使用 |
 | GET | `/api/admin/users/:id` | `admin:user:manage` | 用户详情与流水 |
 | PATCH | `/api/admin/users/:id` | `admin:user:manage`（status）/ `admin:role:manage`（role） | 封禁 / 解封、修改角色 |
@@ -238,9 +252,10 @@ node test/e2e.js           # 真实浏览器端到端测试（需先 npm start�
 | GET | `/api/admin/items?type=&status=&q=&anonymous=&page=&limit=` | `admin:moderate` | 全部内容审核列表：**始终返回真实发布者**，每条含 `anonymous`、`ownerStudentId`、`ownerIdentity`、`ownerIdentityLabel`；`q` 可按真实发布者姓名搜索（含匿名内容）；`anonymous=1` 只返回匿名发布的条目（仅认 `1`，其他值忽略） |
 | PATCH | `/api/admin/items/:id` | `admin:moderate` | 强制修改状态（审核下架 / 恢复，不触发积分） |
 | DELETE | `/api/admin/items/:id` | `admin:moderate` | 删除内容 |
-| GET | `/api/admin/feedback?status=` | `admin:feedback:manage` | 反馈列表 |
+| GET | `/api/admin/feedback?status=&from=&to=` | `admin:feedback:manage` | 反馈列表；`from` / `to` 为 `YYYY-MM-DD` 闭区间日期筛选（非法格式 `400 INVALID_DATE`） |
 | PATCH | `/api/admin/feedback/:id` | `admin:feedback:manage` | 保存状态与回复，自动给提交者发站内消息 |
-| GET | `/api/admin/logs?limit=` | `admin:logs:view` | 审计日志 |
+| GET | `/api/admin/ratings` | `admin:moderate` | 评价管理列表（按 `created_at DESC`，最多 200 条 + `total`）；返回真实双方姓名（含 `toName`），不隐藏匿名条目的评价者 |
+| GET | `/api/admin/logs?limit=&from=&to=` | `admin:logs:view` | 审计日志；支持 `from` / `to` 日期筛选（非法格式 `400 INVALID_DATE`） |
 
 ### 元信息
 
@@ -269,7 +284,11 @@ node test/e2e.js           # 真实浏览器端到端测试（需先 npm start�
 - **删除用户释放名额**：`DELETE /api/admin/users/:id` 在同一事务内清空该用户占用的 `roster.used_by / used_at`，原姓名 + 学号 / 工号可重新注册，名单行也可再删除。
 - **积分安全**：所有扣减走 `addLedger`，余额不足直接拒绝并回滚事务；积分调整写流水且记审计。
 - **审计**：管理员的内容审核、用户封禁、角色变更、积分调整、删除、反馈回复、注册名单增删与批量导入全部写入 `audit_logs`。
-- **静态目录隔离**：`/backend/*` 一律 404，数据库文件与后端源码无法通过 HTTP 下载；仅托管前端静态页面。
+- **静态目录隔离**：`/backend/*` 一律 404，数据库文件与后端源码无法通过 HTTP 下载；仅托管前端静态页面。上传目录 `backend/data/uploads/` 中的文件经 `/uploads/<文件名>` 只读访问（文件名由服务端 `uid('IMG')` 生成、扩展名白名单映射，`fallthrough: false` 下不存在返回 JSON 404，不暴露目录列表）。
+- **图片上传校验**：`POST /api/uploads` 仅接受 png / jpeg / jpg / webp / gif 的 base64 dataURL，解码后 ≤ 2MB，不接受外部 URL 或任意文件名；条目 `image` 字段只允许 `http(s)://`、`data:image/`、`images/`、`screenshots/` 或 `/uploads/[A-Za-z0-9._-]+`，拒绝 `..` 目录穿越（`400 INVALID_IMAGE`）。
+- **信用评价防刷与权限**：仅已完成条目的交易双方可互评（`completedParticipants` 按 lost 已归还 / errand 已完成 / idle 已售 判定参与者），评分为 1–5 整数、评语 ≤ 200 字，`UNIQUE(item_id, from_user_id)` 防重复，禁止自评；写评价同时写审计 `rating.create`；匿名条目下的评价者对非授权访问者显示「匿名同学」，不泄露身份，且不通过 `myRating` 暴露他人评分。
+- **留言回复权限**：带 `parentId` 的回复仅允许原留言接收人、条目发布者、已完成条目参与者或管理员发起，父留言必须属于同一 `itemId`；回复写入 `parent_id / item_id / sender_id / sender_name / reply_to_name` 并进入站内消息，前端可按 `itemId` 拉取留言串。
+- **后台日期筛选**：`from` / `to` 经 `dateRangeWhere` 严格校验 `YYYY-MM-DD` 并映射 `T00:00:00.000Z`–`T23:59:59.999Z` 闭区间，非法日期返回 `400 INVALID_DATE`。
 - **CORS**：允许 `file://` 打开页面时的跨域调用（仅 `Authorization` 头，不允许携带 Cookie）。
 
 ---
@@ -282,7 +301,8 @@ backend/
 ├── README.md
 ├── data/
 │   ├── campus.db                 SQLite 数据库（首次启动自动生成）
-│   └── backups/                  npm run backup 生成的备份（不入库）
+│   ├── backups/                  npm run backup 生成的备份（不入库）
+│   └── uploads/                  图片上传落盘目录（/uploads 静态访问，不入库）
 ├── scripts/
 │   └── backup.js                 在线备份（VACUUM INTO → data/backups/campus-YYYYMMDD-HHmmss.db）
 ├── src/
@@ -295,19 +315,25 @@ backend/
 │   │   ├── pricing.js            抵扣换算、托管预扣 / 结算 / 退回
 │   │   ├── http.js               ApiError / ok / wrap 等响应助手
 │   │   ├── rateLimit.js          登录失败限流 + 通用接口计数限流（hit / ipOf / limitMiddleware）
+│   │   ├── ratings.js            信用评价创建、参与者 / 重复 / 自评校验与序列化（匿名保护）
 │   │   └── tx.js                 事务、积分流水、审计
 │   ├── middleware/
 │   │   └── auth.js               JWT 校验、requirePerm、requireRole
 │   └── routes/
 │       ├── auth.js               注册（IP 限流）/ 登录（失败限流 + 名单校验）/ 当前用户
 │       ├── users.js              我的资料（提交改名申请 / 我的改名申请）、流水、收藏、消息、修改密码
-│       ├── items.js              条目 CRUD、状态机、留言（IP|用户 限流）、ownerId 防反查
+│       ├── items.js              条目 CRUD、状态机、留言与回复（IP|用户 限流）、ownerId 防反查、评价入口
+│       ├── uploads.js            图片上传落盘 POST /api/uploads（IP|用户 限流、≤2MB、格式白名单）
+│       ├── ratings.js            公开评价列表 GET /api/ratings（组合过滤、匿名保护）
+│       ├── messages.js           当前用户站内消息 GET /api/messages?itemId=
 │       ├── feedback.js           反馈提交（IP 限流）
-│       └── admin.js              后台：统计 / 用户（删除释放名单）/ 注册名单（含批量导入）/ 内容（anonymous=1）/ 反馈 / 日志
+│       └── admin.js              后台：统计（含 ratings / daily）/ 用户（删除释放名单）/ 注册名单（含批量导入）/ 内容（anonymous=1）/ 反馈与日志（from/to）/ 评价管理
 └── test/
-    ├── api.test.js               接口与权限回归测试（272 项）
-    └── e2e.js                    浏览器端到端测试（64 项）
+    ├── api.test.js               接口与权限回归测试（310 项）
+    └── e2e.js                    浏览器端到端测试（85 项）
 ```
+
+仓库根目录 `deploy/` 存放生产部署配置：`ecosystem.config.cjs`（PM2 单实例）、`nginx.conf.example`（Nginx 反代与上传代理）、`campus-hub.service`（systemd 单元示例），详见「十二、生产部署」。
 
 ---
 
@@ -326,7 +352,7 @@ backend/
 - 发布与状态动作改为 `Promise` 后，离线时立即 `resolve`，页面行为与原来一致。
 - 在线模式会以服务器数据覆盖本地缓存（同一浏览器先离线用、后开在线时请注意）；两者数据不会自动合并。
 
-> 说明：Vue 3 进阶版（`advanced/`）当前仍为纯前端演示版，未接入后端；接入方式与原生版相同（引入 `js/api.js` 或改用 `fetch` 封装）。
+> 说明：Vue 3 进阶版（`advanced/`）已通过 `advanced/src/api.js` 接入同一套后端接口（JWT 登录、在线分页拉全同步，后端不可达时自动回退本地种子数据），支持匿名发布、编辑、图片上传、留言回复与信用评价；构建产物在 `advanced/dist/`。
 
 ---
 
@@ -334,8 +360,8 @@ backend/
 
 | 测试 | 内容 | 结果 |
 |---|---|---|
-| `npm test`（`test/api.test.js`） | 游客权限、注册登录、越权防护、管理员 / 超管权限边界、三类状态机与积分结算、定价范围与抵扣校验、发布托管与退回、内容审核、反馈与站内消息、审计日志、用户删除、静态目录保护、注册名单与身份角色（未入册 / 配对失败 / 名单注册与登录 / 后台增删名单 / 已注册不可删）、改名申请与管理员审批（待审核不改名 / 重复申请 / 重名冲突 / 通过后同步名单与条目 / 拒绝通知 / 审核时二次冲突校验）、管理员名单权限收口、登录失败限流、批量导入与跳过明细、用户列表名单统计、修改密码与消息已读、匿名发布（公开列表与详情隐藏 / 搜索防反查 / 后台可见真实发布者与学号 / 本人可管理 / 切换匿名 / 收藏夹与动作返回）、`ownerId` 过滤防反查（游客 / 其他用户 / 本人 / 管理员四种视角）、后台 `anonymous=1` 只看匿名、删除用户释放名单名额并可重新注册登录、通用限流（反馈 / 留言 / 注册触发 `429 TOO_MANY_REQUESTS` + `Retry-After`） | 272 / 272 通过 |
-| `node test/e2e.js` | 在线探测、管理员 / 超管 / 普通用户登录跳转、后台视图（注册名单视图与导入导出按钮、超管 / 非超管名单弹窗差异、改名审批视图 / 拒绝弹窗 / 已拒绝筛选 / 侧栏待审核徽标、匿名条目后台可见真实发布者、内容审核「只看匿名发布」筛选）、个人中心角色徽标与「消息通知 / 账号安全」（含改名申请表单与历史记录）、前台发布弹窗匿名勾选与游客视角匿名展示、发布者「编辑内容」并切换匿名、普通用户权限拦截页、在线发布、在线接单、后端不可达时回退离线 | 64 / 64 通过 |
+| `npm test`（`test/api.test.js`） | 游客权限、注册登录、越权防护、管理员 / 超管权限边界、三类状态机与积分结算、定价范围与抵扣校验、发布托管与退回、内容审核、反馈与站内消息、审计日志、用户删除、静态目录保护、注册名单与身份角色（未入册 / 配对失败 / 名单注册与登录 / 后台增删名单 / 已注册不可删）、改名申请与管理员审批（待审核不改名 / 重复申请 / 重名冲突 / 通过后同步名单与条目 / 拒绝通知 / 审核时二次冲突校验）、管理员名单权限收口、登录失败限流、批量导入与跳过明细、用户列表名单统计、修改密码与消息已读、匿名发布（公开列表与详情隐藏 / 搜索防反查 / 后台可见真实发布者与学号 / 本人可管理 / 切换匿名 / 收藏夹与动作返回）、`ownerId` 过滤防反查（游客 / 其他用户 / 本人 / 管理员四种视角）、后台 `anonymous=1` 只看匿名、删除用户释放名单名额并可重新注册登录、通用限流（反馈 / 留言 / 注册触发 `429 TOO_MANY_REQUESTS` + `Retry-After`）、图片上传（401 / 格式校验 / ≤2MB / 落盘与静态访问 404 / 上传限流 429 / 条目 image 允许 `/uploads` 与拒绝目录穿越）、信用评价（非参与者 403 / 非法评分与超长评语 400 / 未完成 409 / 重复 409 / 自评 400 / `myRating` / `credit` 聚合与等级 / 匿名保护与后台可见真实姓名 / 组合过滤）、留言双向回复（字段完整 / `itemId` 过滤 / 非法 parentId 400 / 无关用户 403 / 发布者与参与者与管理员可回复）、后台统计 `ratings` 与 `daily`、反馈与日志 `from/to` 日期筛选与非法日期 400 | 310 / 310 通过 |
+| `node test/e2e.js` | 在线探测、管理员 / 超管 / 普通用户登录跳转、后台视图（注册名单视图与导入导出按钮、超管 / 非超管名单弹窗差异、改名审批视图 / 拒绝弹窗 / 已拒绝筛选 / 侧栏待审核徽标、匿名条目后台可见真实发布者、内容审核「只看匿名发布」筛选、概览信用评价卡片与近 7 日趋势图、评价管理视图真实双方姓名与评语）、个人中心角色徽标与「消息通知 / 账号安全」（含改名申请表单与历史记录、我的信用与收到的评价）、前台发布弹窗匿名勾选与游客视角匿名展示、发布者「编辑内容」并切换匿名、图片上传与留言回复、评价入口与展示、弹窗 `role="dialog"` / Tab 焦点陷阱 / Esc 关闭 / 焦点还原、普通用户权限拦截页、在线发布、在线接单、后端不可达时回退离线 | 85 / 85 通过 |
 
 端到端测试截图保存在工作区 `lab_shots/online/`（管理员与超管后台、用户管理、内容审核、反馈处理、操作日志、权限说明、普通用户拦截页、在线首页等）。
 
@@ -382,3 +408,144 @@ backend/
 ---
 
 *后端扩展模块 · 李婕*
+
+---
+
+## 十一、v8 新接口与数据
+
+### 图片上传落盘
+
+| 项目 | 说明 |
+|---|---|
+| 接口 | `POST /api/uploads`，需登录；请求体 `{ dataUrl }`（png / jpeg / jpg / webp / gif 的 base64 dataURL）；同一 `IP|用户` 10 分钟最多 30 次（`429 TOO_MANY_REQUESTS` + `Retry-After`） |
+| 校验 | 格式不合法 `400 INVALID_IMAGE`；解码后为空或 > 2MB 返回 `413 IMAGE_TOO_LARGE`；服务端生成文件名 `IMG-<id>.<ext>`，不接受客户端文件名 |
+| 存储与访问 | 写入 `backend/data/uploads/`（已加入 `.gitignore`），返回 `{ url: '/uploads/<文件名>', size }`；`/uploads` 静态服务 7 天缓存，`fallthrough: false` 下不存在返回 JSON 404 |
+| 条目兼容 | 条目 `image` 允许 `/uploads/[A-Za-z0-9._-]+`，同时保留既有 `data:image/`、`http(s)://`、`images/`、`screenshots/` 路径；`/uploads/../` 等目录穿越返回 `400 INVALID_IMAGE` |
+
+### 信用评价
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| POST | `/api/items/:id/rating` | `{ score: 1–5 整数, comment?: ≤200 字 }`；仅已完成条目（lost 已归还 / errand 已完成 / idle 已售）的交易双方可互评，每人每单一次、不可自评；返回 `{ rating, credit }`；错误码 `400 INVALID_SCORE / INVALID_COMMENT / CANNOT_RATE_SELF`、`403 NOT_PARTICIPANT`、`404 NOT_FOUND`、`409 NOT_COMPLETED / ALREADY_RATED`；写入审计 `rating.create` |
+| GET | `/api/ratings?userId=&itemId=&fromUserId=` | 公开；三个参数任意组合过滤，按 `created_at DESC` 最多 200 条；`userId` 按 `to_user_id` 过滤并同时返回 `credit`，不传 `userId` 只返回 `{ ratings }`；每条含 `fromId / toId / fromName / toName?`，后台接口额外返回 `toName`；匿名条目对游客与其他用户隐藏 `fromName` 为「匿名同学」，管理员 / 评价者本人 / 交易参与者可见真实姓名 |
+| 数据表 `ratings` | `id, item_id, from_user_id, to_user_id, score(1–5), comment, created_at`，`UNIQUE(item_id, from_user_id)`，索引 `idx_ratings_to(to_user_id)` |
+| 信用聚合 | `creditOf(userId)` 返回 `{ avgScore, count, level }`：无评价为 `{ avgScore: null, count: 0, level: '暂无评价' }`；均分 `≥4.5 优秀`、`≥3.5 良好`、`≥2.5 一般`、其余 `待提升`；挂载在 `toUser().credit` 与 `GET /api/ratings?userId=` 返回体 |
+| 条目附带 | `GET /api/items/:id` 与公开列表为登录用户附带 `myRating: { score, comment } | null`（仅当前用户自己的评价） |
+| 后台 | `GET /api/admin/ratings`（`admin:moderate`）：`{ ratings, total }`，展示真实双方姓名；`GET /api/admin/stats` 新增 `stats.ratings: { total, avgScore }` 与近 7 天 `stats.daily[{ date, items, users, feedback, ratings }]` |
+
+### 留言双向回复
+
+- `messages` 表新增列：`parent_id`（回复的父留言）、`item_id`（关联条目）、`sender_id`、`sender_name`、`reply_to_name`；旧库在 `initSchema()` 中自动 `ALTER TABLE` 补齐，索引 `idx_messages_parent` / `idx_messages_item` 在列补齐后创建。
+- `POST /api/items/:id/messages`：`{ text, parentId? }`；不带 `parentId` 为给发布者留言；带 `parentId` 为回复该条目下的指定留言，权限为原留言接收人 / 条目发布者 / 已完成方参与者 / 管理员，否则 `403 REPLY_FORBIDDEN`；父留言不存在或 `parent.item_id !== :id` 返回 `400 INVALID_PARENT`；保留 `IP|用户` 10 分钟 40 次限流。
+- `GET /api/messages?itemId=<id>`：当前用户站内消息，可按 `itemId` 过滤；返回 `{ messages }`，每条含 `id / title / body / read / createdAt / parentId / itemId / senderId / senderName / replyToName / parentSenderName`。
+
+### 后台日期筛选
+
+- `GET /api/admin/feedback?status=&from=&to=` 与 `GET /api/admin/logs?limit=&from=&to=` 支持 `from` / `to`（`YYYY-MM-DD`），按 `created_at` 取 `[from T00:00:00.000Z, to T23:59:59.999Z]` 闭区间；格式非法或日期不存在返回 `400 INVALID_DATE`。
+- 审计日志新增 `rating.create` 动作标签。
+
+### 数据迁移与验证
+
+- 旧库升级：`initSchema()` 幂等补建 `ratings` 表与 `messages` 新列；`npm run seed -- --reset` 的清空列表已包含 `ratings`（与 `items / ledger / favorites / feedback / messages / audit_logs / roster / rename_requests / users` 一并清空后再种）。
+- 测试：接口 `npm test` **310 / 310 通过**（第 19 节 38 项覆盖上传 / 评价 / 回复 / 后台趋势与日期筛选）；浏览器端到端 `node test/e2e.js` **85 / 85 通过**。
+
+---
+
+## 十二、生产部署
+
+配置文件位于仓库根 `deploy/`：`ecosystem.config.cjs`（PM2）、`nginx.conf.example`（Nginx 反代示例）、`campus-hub.service`（Linux systemd 单元示例）。以下用 `<仓库根>` 表示项目根目录的绝对路径，请按实际部署位置替换，不要写死本机用户名目录。
+
+### 第一步：配置 `JWT_SECRET`
+
+`NODE_ENV=production` 且未设置 `JWT_SECRET` 时服务会打印 `[启动失败]` 并 `exit 1`，拒绝启动；`deploy/ecosystem.config.cjs` 中**不硬编码密钥**，需由外部环境提供：
+
+```bash
+# Linux / macOS：生成至少 32 位随机串
+export JWT_SECRET="$(openssl rand -hex 32)"
+# 如需重启后仍生效（PM2 开机自启场景），写入独立文件并限制权限：
+#   sudo umask 077 && printf 'JWT_SECRET=%s\n' "$JWT_SECRET" | sudo tee /etc/campus-hub.env
+```
+
+> 若 PM2 daemon 在设置 `JWT_SECRET` 之前已运行，执行 `pm2 restart campus-hub --update-env` 后再 `pm2 save`；改完环境变量后普通 `restart` 不会更新旧值。
+
+### 第二步：启动服务（PM2 或 systemd 二选一）
+
+**方案 A：PM2（推荐，配置见 `deploy/ecosystem.config.cjs`）**
+
+单实例 `fork` 模式（`instances: 1`）：SQLite 为单文件，刻意不开多实例以避免写入竞争；`max_memory_restart: 256M`、`shutdown_signal: SIGTERM`、`kill_timeout: 5000`，与 `server.js` 中的 SIGTERM 优雅关闭配套。
+
+```bash
+cd <仓库根>
+mkdir -p deploy/logs
+pm2 start deploy/ecosystem.config.cjs --env production
+pm2 save                       # 黄金法则：每次改配置 / 加进程 / 换环境后立即执行
+pm2 status
+pm2 logs campus-hub --lines 50
+```
+
+Linux 免登录自启与日志轮转：
+
+```bash
+pm2 startup                    # 复制输出中的 sudo 命令完整执行
+pm2 save
+pm2 install pm2-logrotate      # Linux/macOS 标准轮转方案
+pm2 set pm2-logrotate:max_size 10M
+pm2 set pm2-logrotate:retain 15
+pm2 set pm2-logrotate:compress true
+```
+
+Windows 差异：无内置自启，使用 [pm2-installer](https://github.com/jessety/pm2-installer) 安装为 Windows 服务后 `pm2 save`；`pm2-logrotate` 不可用，启用 `ecosystem.config.cjs` 中注释的 `max_size` / `retain` 降级字段。
+
+**方案 B：systemd（单实例直启，配置见 `deploy/campus-hub.service`）**
+
+按文件内注释修改 `User`、`WorkingDirectory`、`EnvironmentFile` 与 `ExecStart` 的 node 绝对路径后：
+
+```bash
+sudo cp deploy/campus-hub.service /etc/systemd/system/campus-hub.service
+sudo systemctl daemon-reload && sudo systemctl enable --now campus-hub
+systemctl status campus-hub && journalctl -u campus-hub -n 50
+```
+
+> 启动后日志：PM2 方案在 `deploy/logs/out.log` 与 `deploy/logs/error.log`；systemd 方案在 journald。修改 `ecosystem.config.cjs` 字段后需 `pm2 delete campus-hub` 再重新 `start`（单纯 `restart` 不重读配置）。
+
+### 第三步：Nginx 反代与健康检查
+
+```bash
+sudo cp deploy/nginx.conf.example /etc/nginx/conf.d/campus-hub.conf
+# 编辑：server_name 改实际域名，root 改 <仓库根> 绝对路径；按需启用文末 HTTPS 段
+sudo nginx -t && sudo systemctl reload nginx
+```
+
+Nginx 将静态 HTML 直出，`/api/` 与预留的 `/uploads/` 反代到 `127.0.0.1:3001`，并封禁 `/backend/`、`/deploy/`、`.git` 与 `*.db` 防止源码和数据库被下载；含 gzip、静态缓存、4m 上传上限与安全响应头。验证：
+
+```bash
+curl -f http://127.0.0.1:3001/api/health      # 应用直连健康检查
+curl -f http://campus.example.com/api/health  # 经 Nginx 健康检查（替换为实际域名）
+curl -I http://campus.example.com/            # 静态首页
+```
+
+### 每日定时备份
+
+`npm run backup` 通过 SQLite `VACUUM INTO` 在线生成一致性快照（不阻塞服务），输出到 `backend/data/backups/campus-YYYYMMDD-HHmmss.db`。crontab 示例（每天 02:00，按需清理 30 天前旧备份）：
+
+```cron
+0 2 * * * cd <仓库根>/backend && /usr/bin/npm run backup >> <仓库根>/deploy/logs/backup.log 2>&1 && find <仓库根>/backend/data/backups -name 'campus-*.db' -mtime +30 -delete
+```
+
+> 若 `npm` 不在 `/usr/bin/npm`，以 `which npm` 的实际路径为准；NVM 环境建议用绝对路径调用 `node`，或在 crontab 顶部设置 `PATH`。
+
+### 回滚方式
+
+**数据回滚**（误删 / 误改数据）：先停服，再用备份文件覆盖正式库并重启，避免 WAL 残留导致数据错乱：
+
+```bash
+pm2 stop campus-hub                         # 或：sudo systemctl stop campus-hub
+cd <仓库根>/backend/data
+rm -f campus.db-wal campus.db-shm
+cp backups/campus-YYYYMMDD-HHmmss.db campus.db
+pm2 start campus-hub                        # 或：sudo systemctl start campus-hub
+curl -f http://127.0.0.1:3001/api/health
+```
+
+**代码回滚**：回退到旧版本后重新 `pm2 delete campus-hub && pm2 start deploy/ecosystem.config.cjs --env production && pm2 save`（或 systemd 下 `sudo systemctl restart campus-hub`）；若 `ecosystem.config.cjs` 本身有变更，必须 delete + start，不能只 `restart`。
+

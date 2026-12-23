@@ -1,7 +1,7 @@
 <script setup>
 import { reactive, ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import { useRouter } from 'vue-router'
-import { useDataStore, useUserStore, useUiStore, SEED } from '../stores'
+import { useDataStore, useUserStore, useUiStore, creditScore, SEED } from '../stores'
 import FilterBar from '../components/FilterBar.vue'
 import ItemCard from '../components/ItemCard.vue'
 import Skeleton from '../components/Skeleton.vue'
@@ -59,23 +59,24 @@ function openPublish() {
   resetForm()
   showPublish.value = true
 }
-function submit() {
+async function submit() {
   Object.keys(errors).forEach((k) => delete errors[k])
   ;['title', 'place', 'desc'].forEach((key) => {
     if (!String(form[key] || '').trim()) errors[key] = '这一项不能为空'
   })
   if (Object.keys(errors).length) { ui.toast('请把必填项补充完整', 'warn'); return }
   const place = form.place.trim() + (form.doorstep ? ' · 送上门' : '')
-  const record = dataStore.addItem('errand', {
+  const record = await dataStore.addItem('errand', {
     title: form.title.trim(), category: form.category, place,
     reward: Number(form.reward) || 10,
     deadline: new Date(Date.now() + Number(form.deadlineHours) * 3600000).toISOString(),
-    desc: form.desc.trim(), image: form.image || SEED.images.parcel,
+    desc: form.desc.trim(), image: await dataStore.resolveImage(form.image || SEED.images.parcel),
     tags: ['新发布', form.category], status: '待接单',
-    credit: userStore.session.credit || 5,
+    credit: creditScore(userStore.session.credit),
     anonymous: !!form.anonymous,
     owner: userStore.session.username, ownerId: userStore.session.id
   })
+  if (!record) return
   showPublish.value = false
   ui.toast('任务已贴上任务墙')
   router.push({ name: 'detail', params: { type: 'errand', id: record.id } })

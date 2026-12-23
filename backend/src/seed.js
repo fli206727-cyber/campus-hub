@@ -176,7 +176,7 @@ function seedFeedback() {
 }
 
 function clearBusinessTables() {
-  ['items', 'ledger', 'favorites', 'feedback', 'messages', 'audit_logs', 'roster', 'rename_requests', 'users'].forEach((t) => {
+  ['items', 'ledger', 'favorites', 'feedback', 'messages', 'ratings', 'audit_logs', 'roster', 'rename_requests', 'users'].forEach((t) => {
     db.exec('DELETE FROM ' + t);
   });
 }

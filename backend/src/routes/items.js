@@ -4,13 +4,14 @@
  * 权限：发布、操作需登录；编辑删除需本人或管理员；状态流转由 actions 统一校验
  */
 const express = require('express');
-const { db, now, uid, toItem } = require('../db');
+const { db, now, uid, toItem, cleanImage, completedParticipants } = require('../db');
 const { ok, wrap, ApiError, intParam } = require('../lib/http');
 const { authRequired, requirePerm, isAdmin } = require('../middleware/auth');
 const { TYPES, CATEGORIES, STATUSES, DEFAULT_STATUS, ID_PREFIX, PRICING } = require('../lib/constants');
 const { tx, addLedger, audit } = require('../lib/tx');
 const pricing = require('../lib/pricing');
 const rateLimit = require('../lib/rateLimit');
+const { createRating } = require('../lib/ratings');
 
 const router = express.Router();
 
@@ -30,9 +31,9 @@ function revealFor(row, user) {
   return user.id === row.owner_id || isAdmin(user);
 }
 
-/** 按访问者身份序列化条目（匿名条目对普通访客隐藏 owner / ownerId） */
+/** 按访问者身份序列化条目（匿名条目对普通访客隐藏 owner / ownerId，附带当前用户 myRating） */
 function itemFor(row, user) {
-  return toItem(row, { reveal: revealFor(row, user) });
+  return toItem(row, { reveal: revealFor(row, user), viewerId: user ? user.id : null });
 }
 
 function cleanText(v, max) {
@@ -46,16 +47,6 @@ function cleanTags(value) {
     .map((t) => cleanText(t, 12))
     .filter(Boolean)
     .slice(0, 6);
-}
-
-function cleanImage(value) {
-  if (!value) return '';
-  const s = String(value);
-  if (s.length > 2 * 1024 * 1024) throw new ApiError(413, '图片体积过大，请压缩后再上传', 'IMAGE_TOO_LARGE');
-  if (!/^(https?:\/\/|data:image\/|images\/|\.?\/?screenshots\/)/i.test(s)) {
-    throw new ApiError(400, '图片地址格式不合法', 'INVALID_IMAGE');
-  }
-  return s;
 }
 
 /** 失物悬赏 0–1000 / 跑腿酬劳 10–500（整数积分） */
@@ -335,23 +326,52 @@ router.delete('/:id', authRequired, wrap((req, res) => {
   ok(res, { id: row.id, refunded }, refunded > 0 ? '已删除，托管积分 ' + refunded + ' 已退回发布者' : '已删除');
 }));
 
-/* ------------------------------ 给发布者留言 ------------------------------ */
+/* ------------------------------ 给发布者留言 / 双向回复 ------------------------------ */
 
 // 给发布者留言：同一 IP + 用户 10 分钟最多 40 次（防刷站内消息）
 router.post('/:id/messages',
   authRequired,
   rateLimit.limitMiddleware('messages', 40, rateLimit.WINDOW_MS, (req) => rateLimit.ipOf(req) + '|' + (req.user ? req.user.id : 'guest')),
   wrap((req, res) => {
-  const row = getRow(req.params.id);
-  const text = cleanText((req.body || {}).text, 300);
-  if (text.length < 2) throw new ApiError(400, '留言至少需要 2 个字符', 'EMPTY_MESSAGE');
-  const delivered = !!(row.owner_id && row.owner_id !== req.user.id);
-  if (delivered) {
-    db.prepare('INSERT INTO messages (id, user_id, title, body, read, created_at) VALUES (?, ?, ?, ?, 0, ?)')
-      .run(uid('M'), row.owner_id, '新留言 · ' + row.title, req.user.username + '：' + text, now());
-  }
-  ok(res, { delivered }, delivered ? '留言已送达发布者' : '留言已记录（发布者暂无在线账号，可稍后线下联系）');
-}));
+    const row = getRow(req.params.id);
+    const body = req.body || {};
+    const text = cleanText(body.text, 300);
+    if (text.length < 2) throw new ApiError(400, '留言至少需要 2 个字符', 'EMPTY_MESSAGE');
+    const parentId = body.parentId ? String(body.parentId) : '';
+    const ts = now();
+
+    if (parentId) {
+      const parent = db.prepare('SELECT * FROM messages WHERE id = ?').get(parentId);
+      if (!parent || parent.item_id !== row.id) {
+        throw new ApiError(400, '回复的留言不存在或不属于该条目', 'INVALID_PARENT');
+      }
+      let extra = {};
+      try { extra = JSON.parse(row.extra || '{}'); } catch (e) { extra = {}; }
+      const counterpartIds = [extra.claimedById, extra.acceptedById, extra.buyerId].filter(Boolean);
+      const allowed = req.user.id === parent.user_id || req.user.id === row.owner_id ||
+        counterpartIds.indexOf(req.user.id) !== -1 || isAdmin(req.user);
+      if (!allowed) throw new ApiError(403, '没有权限回复这条留言', 'REPLY_FORBIDDEN');
+      db.prepare(
+        'INSERT INTO messages (id, user_id, title, body, read, created_at, parent_id, item_id, sender_id, sender_name, reply_to_name) VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?)'
+      ).run(uid('M'), row.owner_id, '回复 · ' + row.title, req.user.username + '：' + text,
+        ts, parentId, row.id, req.user.id, req.user.username, parent.sender_name || '');
+      ok(res, { delivered: true, parentId }, '回复已送达');
+      return;
+    }
+
+    const delivered = !!(row.owner_id && row.owner_id !== req.user.id);
+    if (delivered) {
+      db.prepare(
+        'INSERT INTO messages (id, user_id, title, body, read, created_at, item_id, sender_id, sender_name) VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?)'
+      ).run(uid('M'), row.owner_id, '新留言 · ' + row.title, req.user.username + '：' + text,
+        ts, row.id, req.user.id, req.user.username);
+    }
+    ok(res, { delivered }, delivered ? '留言已送达发布者' : '留言已记录（发布者暂无在线账号，可稍后线下联系）');
+  }));
+
+/* ------------------------------ 信用评价 ------------------------------ */
+
+router.post('/:id/rating', authRequired, wrap(createRating));
 
 /* ------------------------------ 状态机动作 ------------------------------ */
 

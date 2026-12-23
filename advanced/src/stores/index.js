@@ -6,6 +6,7 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import { router } from '../router'
+import * as api from '../api'
 
 /* ============================== 种子数据 ============================== */
 
@@ -178,6 +179,7 @@ const KEYS = {
   favorites: NS + 'favorites.v1',
   feedback: NS + 'feedback.v1',
   messages: NS + 'messages.v1',
+  ratings: NS + 'ratings.v1',
   theme: NS + 'theme.v1'
 }
 
@@ -251,6 +253,13 @@ export function statusClass(status) {
     '在售': 'is-wait', '已售': 'is-done', '已下架': 'is-off'
   }
   return map[status] || 'is-off'
+}
+
+/** 兼容在线 credit:{avgScore,count,level} 与离线 credit:number */
+export function creditScore(credit) {
+  if (credit && typeof credit === 'object') return Number(credit.avgScore) || 5
+  const n = Number(credit)
+  return Number.isFinite(n) ? n : 5
 }
 
 function seedLedger() {
@@ -351,6 +360,10 @@ export const useDataStore = defineStore('data', () => {
   const favorites = ref([])
   const feedback = ref([])
   const messages = ref([])
+  const online = ref(false)
+  const syncing = ref(false)
+  const boardMessages = ref([])
+  const localRatings = ref([])
   const lists = { lost, errand: errands, idle }
 
   function persist(type) {
@@ -383,6 +396,7 @@ export const useDataStore = defineStore('data', () => {
     favorites.value = read(KEYS.favorites, [])
     feedback.value = read(KEYS.feedback, [])
     messages.value = read(KEYS.messages, [])
+    localRatings.value = read(KEYS.ratings, [])
     if (!Array.isArray(read(KEYS.users, null))) write(KEYS.users, [{ ...DEFAULT_USER }])
     if (!Array.isArray(read(KEYS.ledger, null))) write(KEYS.ledger, [])
     migrateDefaultUser()
@@ -416,7 +430,108 @@ export const useDataStore = defineStore('data', () => {
   function getItem(type, id) {
     return getList(type).find((x) => String(x.id) === String(id)) || null
   }
-  function addItem(type, item) {
+  function setOnline(value) { online.value = !!value }
+
+  /** 在线时把服务端条目 upsert 到内存列表，不写离线缓存，避免污染 file:// 演示数据 */
+  function upsert(type, item) {
+    if (!item) return
+    const list = lists[type].value
+    const i = list.findIndex((x) => String(x.id) === String(item.id))
+    if (i === -1) list.unshift(item)
+    else list.splice(i, 1, item)
+  }
+
+  /** 在线：分页拉取全量三类条目 + 当前用户资料 / 流水 / 收藏 / 消息 */
+  async function syncFromServer() {
+    if (!api.isOnline()) return false
+    syncing.value = true
+    try {
+      const collected = []
+      let page = 1
+      for (let n = 0; n < 20; n++) {
+        const res = await api.get(`/api/items?limit=200&page=${page}`)
+        if (!res.ok || !res.data || !Array.isArray(res.data.items)) break
+        collected.push(...res.data.items)
+        if (collected.length >= (res.data.total || 0) || res.data.items.length < 200) break
+        page++
+      }
+      if (collected.length) {
+        lost.value = collected.filter((x) => x.type === 'lost')
+        errands.value = collected.filter((x) => x.type === 'errand')
+        idle.value = collected.filter((x) => x.type === 'idle')
+      }
+      const me = api.getToken() ? await api.get('/api/users/me') : null
+      if (me && me.ok && me.data) {
+        const userStore = useUserStore()
+        if (me.data.user) userStore.session = { ...me.data.user }
+        if (Array.isArray(me.data.ledger)) useWalletStore().ledger = me.data.ledger
+        if (Array.isArray(me.data.favorites)) favorites.value = me.data.favorites.map((x) => (typeof x === 'object' ? x.id : x))
+        if (Array.isArray(me.data.messages)) messages.value = me.data.messages
+      }
+      return true
+    } finally {
+      syncing.value = false
+    }
+  }
+
+  /** 在线时若图片是 dataURL，先上传 /api/uploads 换取 /uploads/...；失败保留原图不阻断发布 */
+  async function resolveImage(url) {
+    if (!api.isOnline()) return url
+    const s = String(url || '')
+    if (!s.startsWith('data:image/')) return s
+    const up = await api.uploadImage(s)
+    if (up.ok && up.url) return up.url
+    useUiStore().toast(up.message || '图片上传失败，已保留本地图片', 'warn')
+    return s
+  }
+
+  /** 根据状态变更推断后端状态机动作 */
+  function inferAction(type, patch) {
+    if (!patch || !patch.status) return null
+    if (type === 'lost') {
+      if (patch.status === '认领中') return { action: 'claim', payload: { answer: patch.answer } }
+      if (patch.status === '已归还') return { action: 'return' }
+      if (patch.status === '待认领') return { action: 'cancel' }
+    }
+    if (type === 'errand') {
+      if (patch.status === '进行中') return { action: 'accept' }
+      if (patch.status === '已完成') return { action: 'complete' }
+      if (patch.status === '已取消') return { action: 'cancel' }
+    }
+    if (type === 'idle') {
+      if (patch.status === '已售') return { action: 'buy', payload: { usePoints: patch.pointsUsed } }
+      if (patch.status === '已下架') return { action: 'off' }
+      if (patch.status === '在售') return { action: 'on' }
+    }
+    return null
+  }
+
+  async function performAction(type, id, action, payload = {}) {
+    if (!api.isOnline()) return { ok: true }
+    const res = await api.post(`/api/items/${encodeURIComponent(id)}/actions`, { action, ...payload })
+    if (!res.ok) {
+      useUiStore().toast(res.message || '操作失败，请稍后重试', 'warn')
+      return { ok: false, message: res.message, code: res.code }
+    }
+    if (res.data?.item) upsert(type, res.data.item)
+    if (res.data?.points !== undefined && useUserStore().session) useUserStore().patchSession({ points: res.data.points })
+    if (res.message) useUiStore().toast(res.message)
+    return { ok: true, data: res.data }
+  }
+
+  async function addItem(type, item) {
+    if (api.isOnline()) {
+      const payload = { ...item, type, image: await resolveImage(item.image), anonymous: !!item.anonymous }
+      const res = await api.post('/api/items', payload)
+      if (!res.ok) {
+        useUiStore().toast(res.message || '发布失败，请稍后重试', 'warn')
+        return null
+      }
+      const serverItem = res.data?.item || { ...payload, id: res.data?.id || uid(String(type).slice(0, 1).toUpperCase()) }
+      upsert(type, serverItem)
+      if (res.data?.points !== undefined && useUserStore().session) useUserStore().patchSession({ points: res.data.points })
+      return serverItem
+    }
     const record = {
       id: uid(String(type).slice(0, 1).toUpperCase()),
       createdAt: new Date().toISOString(),
@@ -426,7 +541,23 @@ export const useDataStore = defineStore('data', () => {
     persist(type)
     return record
   }
-  function updateItem(type, id, patch) {
+  async function updateItem(type, id, patch) {
+    if (api.isOnline()) {
+      const mapped = inferAction(type, patch)
+      if (mapped) return performAction(type, id, mapped.action, mapped.payload)
+      const allowed = ['title', 'desc', 'place', 'category', 'image', 'reward', 'price', 'anonymous', 'kind', 'question', 'answer', 'date', 'deduct', 'tags']
+      const body = {}
+      allowed.forEach((k) => { if (patch[k] !== undefined) body[k] = patch[k] })
+      if (body.image) body.image = await resolveImage(body.image)
+      const res = await api.patch(`/api/items/${encodeURIComponent(id)}`, body)
+      if (!res.ok) {
+        useUiStore().toast(res.message || '保存失败，请稍后重试', 'warn')
+        return false
+      }
+      if (res.data?.item) upsert(type, res.data.item)
+      if (res.message) useUiStore().toast(res.message)
+      return true
+    }
     const item = getItem(type, id)
     if (!item) return false
     Object.assign(item, patch, { updatedAt: new Date().toISOString() })
@@ -442,25 +573,111 @@ export const useDataStore = defineStore('data', () => {
     return true
   }
   function isFavorite(id) { return favorites.value.map(String).includes(String(id)) }
-  function toggleFavorite(id) {
+  async function toggleFavorite(id) {
     const key = String(id)
+    if (api.isOnline()) {
+      let res = await api.post(`/api/users/me/favorites/${encodeURIComponent(key)}`)
+      if (res.status === 404) res = await api.post(`/api/items/${encodeURIComponent(key)}/favorite`)
+      if (!res.ok) {
+        useUiStore().toast(res.message || '收藏操作失败', 'warn')
+        return isFavorite(key)
+      }
+      const added = typeof res.data?.favorited === 'boolean' ? res.data.favorited : !isFavorite(key)
+      const i = favorites.value.findIndex((x) => String(x) === key)
+      if (added && i === -1) favorites.value.push(key)
+      else if (!added && i !== -1) favorites.value.splice(i, 1)
+      return added
+    }
     const i = favorites.value.findIndex((x) => String(x) === key)
     if (i === -1) favorites.value.push(key)
     else favorites.value.splice(i, 1)
     write(KEYS.favorites, favorites.value)
     return i === -1
   }
-  function addFeedback(payload) {
+  async function addFeedback(payload) {
+    if (api.isOnline()) {
+      const res = await api.post('/api/feedback', payload)
+      if (!res.ok) {
+        useUiStore().toast(res.message || '反馈提交失败，请稍后重试', 'warn')
+        return null
+      }
+      const row = { id: res.data?.id || uid('F'), date: new Date().toISOString(), status: '已收到', ...payload }
+      feedback.value.unshift(row)
+      return row
+    }
     const row = { id: uid('F'), date: new Date().toISOString(), status: '已收到', ...payload }
     feedback.value.unshift(row)
     write(KEYS.feedback, feedback.value)
     return row
   }
-  function addMessage(payload) {
+  async function addMessage(payload) {
+    if (api.isOnline() && payload.itemId) {
+      const body = { text: payload.text }
+      if (payload.parentId) body.parentId = payload.parentId
+      const res = await api.post(`/api/items/${encodeURIComponent(payload.itemId)}/messages`, body)
+      if (!res.ok) {
+        useUiStore().toast(res.message || '留言发送失败', 'warn')
+        return null
+      }
+      const row = {
+        id: uid('M'), date: new Date().toISOString(),
+        itemId: payload.itemId, text: payload.text,
+        parentId: payload.parentId || null,
+        senderName: useUserStore().session?.username || '',
+        ...payload
+      }
+      boardMessages.value.unshift(row)
+      return row
+    }
     const row = { id: uid('M'), date: new Date().toISOString(), ...payload }
     messages.value.unshift(row)
     write(KEYS.messages, messages.value)
     return row
+  }
+
+  /** 条目留言板：在线 GET /api/messages?itemId=，离线读本地留言 */
+  async function getItemMessages(itemId) {
+    if (api.isOnline() && !api.getToken()) return []
+    if (api.isOnline()) {
+      const res = await api.get(`/api/messages?itemId=${encodeURIComponent(itemId)}`)
+      if (!res.ok) return []
+      if (Array.isArray(res.data)) return res.data
+      if (Array.isArray(res.data?.messages)) return res.data.messages
+      return []
+    }
+    return messages.value.filter((m) => String(m.itemId) === String(itemId))
+  }
+
+  /** 信用评价：在线 POST /api/items/:id/rating，离线存本地 */
+  async function rateItem(itemId, score, comment) {
+    if (api.isOnline()) {
+      const res = await api.post(`/api/items/${encodeURIComponent(itemId)}/rating`, { score, comment })
+      if (!res.ok) {
+        useUiStore().toast(res.message || '评价提交失败', 'warn')
+        return null
+      }
+      return res.data || { score, comment }
+    }
+    const row = {
+      id: uid('R'), itemId: String(itemId),
+      fromId: useUserStore().session?.id || '',
+      score, comment: comment || '', date: new Date().toISOString()
+    }
+    localRatings.value.unshift(row)
+    write(KEYS.ratings, localRatings.value)
+    return row
+  }
+
+  /** 评价列表：在线 GET /api/ratings?userId=&itemId=&fromUserId= */
+  async function getRatings(params = {}) {
+    if (api.isOnline()) {
+      const q = new URLSearchParams()
+      Object.keys(params).forEach((k) => { if (params[k]) q.set(k, params[k]) })
+      const res = await api.get('/api/ratings' + (q.toString() ? '?' + q.toString() : ''))
+      if (!res.ok) return []
+      return Array.isArray(res.data) ? res.data : (res.data?.ratings || [])
+    }
+    return localRatings.value.filter((r) => Object.keys(params).every((k) => !params[k] || String(r[k]) === String(params[k])))
   }
   function search(keyword) {
     const q = String(keyword || '').trim().toLowerCase()
@@ -493,8 +710,11 @@ export const useDataStore = defineStore('data', () => {
 
   return {
     lost, errands, idle, favorites, feedback, messages,
-    init, getList, getItem, addItem, updateItem, removeItem,
-    isFavorite, toggleFavorite, addFeedback, addMessage, search, stats
+    online, syncing, boardMessages, localRatings,
+    init, setOnline, syncFromServer, resolveImage, performAction,
+    getList, getItem, addItem, updateItem, removeItem,
+    isFavorite, toggleFavorite, addFeedback, addMessage,
+    getItemMessages, rateItem, getRatings, search, stats
   }
 })
 
@@ -554,7 +774,8 @@ export const useUserStore = defineStore('user', () => {
   function patchSession(patch) {
     if (!session.value) return
     session.value = { ...session.value, ...patch }
-    write(KEYS.session, session.value)
+    // 在线会话以服务端为准，不写入离线缓存，避免 file:// 演示读到后端 ID
+    if (!api.isOnline()) write(KEYS.session, session.value)
   }
   function login(username, password) {
     const name = String(username || '').trim()
@@ -628,4 +849,95 @@ export const useUserStore = defineStore('user', () => {
   return {
     users, session, isLoggedIn, init, patchSession, login, register, logout, isMine, ownerLabel, requireAuth
   }
+})
+
+/* ============================== Auth Store（在线认证门面） ============================== */
+
+/**
+ * useAuthStore — 在线认证入口，与 useUserStore 共享 session 状态以保持页面调用兼容。
+ * 在线：POST /api/auth/login|register、GET /api/users/me、PATCH /api/users/me、POST /api/auth/logout
+ * 离线：自动回退 useUserStore 的 localStorage 校验与名单制注册。
+ */
+export const useAuthStore = defineStore('auth', () => {
+  const userStore = useUserStore()
+  const dataStore = useDataStore()
+  const ui = useUiStore()
+  const token = ref(api.getToken())
+  const session = computed(() => userStore.session)
+  const isLoggedIn = computed(() => userStore.isLoggedIn)
+
+  function setSession(user) {
+    userStore.session = user ? { ...user } : null
+    if (!api.isOnline() && user) write(KEYS.session, userStore.session)
+  }
+
+  async function login(account, password) {
+    const acc = String(account || '').trim()
+    const pwd = String(password || '').trim()
+    if (!acc || !pwd) return { ok: false, message: '请填写姓名 / 学号与密码' }
+    if (api.isOnline()) {
+      const body = { username: acc, studentId: /^\d{11}$/.test(acc) ? acc : '', password: pwd }
+      const res = await api.post('/api/auth/login', body)
+      if (!res.ok) return { ok: false, message: res.message || '登录失败', code: res.code }
+      api.setToken(res.data.token)
+      token.value = res.data.token
+      setSession(res.data.user)
+      await dataStore.syncFromServer()
+      return { ok: true, user: res.data.user, message: res.message }
+    }
+    return userStore.login(acc, pwd)
+  }
+
+  async function register(payload) {
+    const name = String(payload?.username || '').trim()
+    const sid = String(payload?.studentId || '').trim()
+    const pwd = String(payload?.password || sid).trim()
+    if (api.isOnline()) {
+      const res = await api.post('/api/auth/register', { username: name, studentId: sid, password: pwd })
+      if (!res.ok) return { ok: false, message: res.message || '注册失败', code: res.code }
+      api.setToken(res.data.token)
+      token.value = res.data.token
+      setSession(res.data.user)
+      await dataStore.syncFromServer()
+      return { ok: true, user: res.data.user, message: res.message }
+    }
+    return userStore.register({ username: name, studentId: sid })
+  }
+
+  /** 刷新页面后依据 token 恢复在线会话；无效 token 自动清除 */
+  async function restore() {
+    if (!api.isOnline() || !api.getToken()) return false
+    const res = await api.get('/api/users/me')
+    if (res.ok && res.data?.user) {
+      setSession(res.data.user)
+      return true
+    }
+    api.setToken('')
+    token.value = ''
+    userStore.session = null
+    return false
+  }
+
+  async function logout() {
+    if (api.isOnline() && api.getToken()) await api.post('/api/auth/logout')
+    api.setToken('')
+    token.value = ''
+    userStore.logout()
+    return { ok: true }
+  }
+
+  /** 提交改名申请（在线 PATCH /api/users/me；离线仅提示） */
+  async function requestRename(username, reason) {
+    if (!api.isOnline()) return { ok: false, message: '离线演示模式不支持改名审核，请连接后端后使用' }
+    const res = await api.patch('/api/users/me', { username, reason })
+    if (!res.ok) return { ok: false, message: res.message || '提交失败', code: res.code }
+    ui.toast(res.message || '改名申请已提交')
+    return { ok: true, data: res.data }
+  }
+
+  function ownerLabel(item) { return userStore.ownerLabel(item) }
+  function isMine(item) { return userStore.isMine(item) }
+  function requireAuth(action, redirect) { return userStore.requireAuth(action, redirect) }
+
+  return { token, session, isLoggedIn, login, register, restore, logout, requestRename, ownerLabel, isMine, requireAuth }
 })

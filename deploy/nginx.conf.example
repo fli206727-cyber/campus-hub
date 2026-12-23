@@ -1,0 +1,140 @@
+# deploy/nginx.conf.example — 《校园生活志》Nginx 反向代理示例（Linux）
+#
+# 用法：
+#   sudo cp deploy/nginx.conf.example /etc/nginx/conf.d/campus-hub.conf
+#   sudo nginx -t && sudo systemctl reload nginx
+# 部署前把 server_name 和 root 改为实际域名与仓库根目录绝对路径（与 systemd WorkingDirectory 一致）。
+# 本文件仅供部署参考，不随应用自动加载；HTTPS 配置示例见文件末尾。
+
+upstream campus_hub_backend {
+    server 127.0.0.1:3001;      # PM2 / systemd 应用监听地址，仅本机可达
+    keepalive 16;
+}
+
+server {
+    listen 80;
+    listen [::]:80;             # 无 IPv6 的服务器可删除此行
+    server_name campus.example.com;   # TODO 替换为实际域名或服务器 IP
+
+    # TODO 替换为仓库根目录的绝对路径，例如部署在 /srv/campus-hub 则写 root /srv/campus-hub;
+    # 不要写死本机用户目录（如 /home/<user>/... 或 C:/Users/...）
+    root /opt/campus-hub;
+    index index.html;
+
+    charset utf-8;
+    # 后端 express.json 上限 6mb；此处 4m 更保守，如需更大图片请两处同步调整
+    client_max_body_size 4m;
+
+    # --- 安全响应头（always 确保错误响应也带上）---
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+    add_header X-Frame-Options "SAMEORIGIN" always;
+
+    # --- gzip 压缩 ---
+    gzip on;
+    gzip_vary on;
+    gzip_min_length 1024;
+    gzip_comp_level 6;
+    gzip_types text/plain text/css text/xml application/json application/javascript application/xml image/svg+xml;
+
+    # --- 根目录即仓库根，必须封禁后端源码 / 数据库 / 部署配置 / 仓库元数据 ---
+    location ~ ^/(backend|deploy|\.git|\.github)/ {
+        deny all;
+        return 404;
+    }
+    location ~ \.(db|db-shm|db-wal|env|docx)$ {
+        deny all;
+        return 404;
+    }
+
+    # --- API 反向代理到 127.0.0.1:3001（/api/health 健康检查也走这里）---
+    location /api/ {
+        proxy_pass http://campus_hub_backend;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";       # 配合 upstream keepalive
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_read_timeout 60s;
+        proxy_send_timeout 60s;
+    }
+
+    # --- 上传目录反代 ---
+    # 图片上传落盘于 <仓库根>/backend/data/uploads/，接口返回 /uploads/<文件名>；
+    # 此处统一反代到后端（由应用托管）。若希望 Nginx 直出，可改为：
+    #   alias <仓库根>/backend/data/uploads/;   # 注意末尾斜杠与 location 一致
+    location /uploads/ {
+        proxy_pass http://campus_hub_backend;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        expires 7d;
+        add_header Cache-Control "public, max-age=604800" always;
+        # Nginx 中 location 内的 add_header 会覆盖 server 级响应头，此处需重复声明
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+        add_header X-Frame-Options "SAMEORIGIN" always;
+    }
+
+    # --- 静态资源缓存（原生版 css/js/图片；Vue 3 dist 放到 advanced/dist 时同理）---
+    location ~* \.(?:css|js|png|jpe?g|gif|svg|ico|webp|woff2?|ttf)$ {
+        try_files $uri =404;
+        expires 7d;
+        add_header Cache-Control "public, max-age=604800" always;
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+        add_header X-Frame-Options "SAMEORIGIN" always;
+    }
+
+    # HTML 入口不长期缓存，避免发布后用户拿到旧页面
+    location = /index.html {
+        add_header Cache-Control "no-cache" always;
+    }
+
+    # --- 静态 HTML 直出（index.html / admin.html / detail.html 等）---
+    location / {
+        try_files $uri $uri.html $uri/ =404;
+    }
+}
+
+# --- 按需启用 HTTPS（certbot 签发证书后）---
+# 1) 把上面 80 端口 server 块改为：return 301 https://$host$request_uri;
+# 2) 取消下面注释并替换域名与证书路径：
+# server {
+#     listen 443 ssl http2;
+#     server_name campus.example.com;
+#     ssl_certificate     /etc/letsencrypt/live/campus.example.com/fullchain.pem;
+#     ssl_certificate_key /etc/letsencrypt/live/campus.example.com/privkey.pem;
+#     ssl_protocols TLSv1.2 TLSv1.3;
+#
+#     root /opt/campus-hub;
+#     index index.html;
+#     client_max_body_size 4m;
+#     add_header X-Content-Type-Options "nosniff" always;
+#     add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+#     add_header X-Frame-Options "SAMEORIGIN" always;
+#     add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
+#
+#     location /api/ {
+#         proxy_pass http://campus_hub_backend;
+#         proxy_http_version 1.1;
+#         proxy_set_header Connection "";
+#         proxy_set_header Host $host;
+#         proxy_set_header X-Real-IP $remote_addr;
+#         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+#         proxy_set_header X-Forwarded-Proto $scheme;
+#     }
+#
+#     location /uploads/ {
+#         proxy_pass http://campus_hub_backend;
+#         proxy_set_header Host $host;
+#         proxy_set_header X-Real-IP $remote_addr;
+#         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+#         proxy_set_header X-Forwarded-Proto $scheme;
+#     }
+#
+#     location / { try_files $uri $uri.html $uri/ =404; }
+# }

@@ -19,8 +19,9 @@
     renames: { status: 'pending' },
     roster: { q: '', kind: '', role: '', status: '' },
     items: { page: 1, limit: 10, type: '', status: '', q: '', anonymous: false },
-    feedback: { status: '' },
-    modal: { onOk: null }
+    feedback: { status: '', from: '', to: '' },
+    logs: { from: '', to: '' },
+    modal: { onOk: null, trigger: null }
   };
 
   var VIEW_META = {
@@ -29,6 +30,7 @@
     renames: { title: '改名审批', eyebrow: 'RENAME REQUESTS' },
     roster: { title: '注册名单', eyebrow: 'REGISTER ROSTER' },
     items: { title: '内容审核', eyebrow: 'CONTENT REVIEW' },
+    ratings: { title: '评价管理', eyebrow: 'CREDIT RATINGS' },
     feedback: { title: '反馈处理', eyebrow: 'FEEDBACK' },
     logs: { title: '操作日志', eyebrow: 'AUDIT LOG' },
     roles: { title: '权限说明', eyebrow: 'ROLE MATRIX' }
@@ -251,6 +253,7 @@
     else if (name === 'renames') loadRenames();
     else if (name === 'roster') loadRoster();
     else if (name === 'items') loadItems();
+    else if (name === 'ratings') loadRatings();
     else if (name === 'feedback') loadFeedback();
     else if (name === 'logs') loadLogs();
     else if (name === 'roles') loadRoles();
@@ -267,20 +270,57 @@
   }
 
   /* ===================================================================== */
-  /* 弹窗                                                                  */
+  /* 弹窗（含焦点陷阱 / Esc / 焦点还原）                                    */
   /* ===================================================================== */
 
+  function adminFocusable(root) {
+    if (!root) return [];
+    var list = root.querySelectorAll('a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])');
+    return Array.prototype.filter.call(list, function (node) {
+      return node.getAttribute('aria-hidden') !== 'true' &&
+        (node.offsetWidth > 0 || node.offsetHeight > 0 || node.getClientRects().length > 0);
+    });
+  }
+
+  var modalKeyHandler = null;
   function openModal(title, bodyHtml, onOk) {
+    var trigger = doc.activeElement;
     el('admin-modal-title').textContent = title;
     el('admin-modal-body').innerHTML = bodyHtml;
     el('admin-modal-error').textContent = '';
     state.modal.onOk = onOk;
+    state.modal.trigger = trigger;
     el('admin-modal').hidden = false;
+    if (!modalKeyHandler) {
+      modalKeyHandler = function (e) {
+        var box = el('admin-modal');
+        if (!box || box.hidden) return;
+        if (e.key === 'Escape') { e.preventDefault(); closeModal(); return; }
+        if (e.key !== 'Tab') return;
+        var list = adminFocusable(box);
+        if (!list.length) return;
+        var first = list[0];
+        var last = list[list.length - 1];
+        if (e.shiftKey && (doc.activeElement === first || !box.contains(doc.activeElement))) {
+          e.preventDefault(); last.focus();
+        } else if (!e.shiftKey && (doc.activeElement === last || !box.contains(doc.activeElement))) {
+          e.preventDefault(); first.focus();
+        }
+      };
+      doc.addEventListener('keydown', modalKeyHandler);
+    }
+    var firstField = adminFocusable(el('admin-modal-body'))[0] || el('admin-modal-ok');
+    if (firstField) global.setTimeout(function () { if (!el('admin-modal').hidden) firstField.focus(); }, 60);
   }
 
   function closeModal() {
+    var trigger = state.modal.trigger;
     el('admin-modal').hidden = true;
     state.modal.onOk = null;
+    state.modal.trigger = null;
+    if (trigger && typeof trigger.focus === 'function' && doc.contains(trigger)) {
+      global.setTimeout(function () { if (el('admin-modal').hidden) trigger.focus(); }, 0);
+    }
   }
 
   /* ===================================================================== */
@@ -304,6 +344,48 @@
     return ACTION_LABELS[action] || action;
   }
 
+  /** 概览信用评价统计卡片（兼容数值或对象结构） */
+  function renderRatingStat(raw) {
+    if (!raw) return '';
+    var r = typeof raw === 'object' ? raw : { total: raw };
+    var avg = (r.avgScore === null || r.avgScore === undefined || r.avgScore === '') ? null : Number(r.avgScore);
+    return statCard('信用评价', r.total != null ? r.total : (r.count || 0),
+      '平均 ' + (avg !== null && !isNaN(avg) ? avg.toFixed(1) : '—') + ' · 查看左侧「评价管理」');
+  }
+
+  /** 近 7 日趋势图：纯 CSS 分组柱状图，无第三方依赖 */
+  function renderTrend(daily) {
+    var rows = Array.isArray(daily) ? daily : [];
+    if (!rows.length) return '<div class="admin-empty">暂无近 7 日趋势数据</div>';
+    var series = [
+      { key: 'items', label: '新增内容', cls: 'items' },
+      { key: 'users', label: '新增用户', cls: 'users' },
+      { key: 'feedback', label: '反馈', cls: 'feedback' },
+      { key: 'ratings', label: '评价', cls: 'ratings' }
+    ];
+    var max = 1;
+    rows.forEach(function (d) {
+      series.forEach(function (s) { max = Math.max(max, Number(d[s.key]) || 0); });
+    });
+    var legend = series.map(function (s) {
+      return '<span class="trend-legend-item"><i class="trend-dot trend-dot--' + s.cls + '" aria-hidden="true"></i>' + s.label + '</span>';
+    }).join('');
+    var cols = rows.map(function (d) {
+      var bars = series.map(function (s) {
+        var v = Number(d[s.key]) || 0;
+        var h = Math.max(2, Math.round(v / max * 110));
+        return '<span class="trend-bar trend-bar--' + s.cls + '" style="height:' + h + 'px" title="' + s.label + ' ' + v + '" aria-label="' + s.label + ' ' + v + '"></span>';
+      }).join('');
+      var nums = series.map(function (s) { return s.label.slice(-2) + ' ' + (Number(d[s.key]) || 0); }).join(' · ');
+      return '<div class="trend-col" data-date="' + esc(d.date || '') + '">' +
+        '<div class="trend-bars">' + bars + '</div>' +
+        '<span class="trend-label">' + esc(String(d.date || '').slice(5)) + '</span>' +
+        '<span class="trend-nums">' + esc(nums) + '</span></div>';
+    }).join('');
+    return '<div class="trend-legend">' + legend + '</div>' +
+      '<div class="trend-chart" role="img" aria-label="近 7 日新增内容、用户、反馈与评价趋势">' + cols + '</div>';
+  }
+
   /* ===================================================================== */
   /* 视图：运营概览                                                        */
   /* ===================================================================== */
@@ -323,6 +405,11 @@
         statCard('积分流水', s.points.transactions, '发放 ' + s.points.income + ' · 消耗 ' + s.points.outcome) +
         (s.roster ? statCard('注册名单', s.roster.total, '已注册 ' + s.roster.used + ' · 未注册 ' + s.roster.unused) : '') +
         (s.renames ? statCard('待审核改名', s.renames.pending, '点击左侧「改名审批」处理') : '') +
+        renderRatingStat(s.ratings) +
+        '</section>' +
+        '<section class="admin-panel admin-trend" aria-label="近 7 日趋势">' +
+          '<div class="panel-head"><div><h2>近 7 日趋势</h2><p>每日新增内容 / 用户 / 反馈 / 评价</p></div></div>' +
+          renderTrend(s.daily) +
         '</section>';
 
       var itemRows = (recent.items || []).map(function (it) {
@@ -893,12 +980,49 @@
   }
 
   /* ===================================================================== */
+  /* 视图：评价管理                                                        */
+  /* ===================================================================== */
+
+  function loadRatings() {
+    API.get('/api/admin/ratings').then(function (res) {
+      if (!res.ok) return renderError(res);
+      var d = res.data || {};
+      var list = d.ratings || [];
+      var rows = list.map(function (r) {
+        var score = Number(r.score) || 0;
+        return '<tr>' +
+          '<td>' + fmtDate(r.createdAt) + '</td>' +
+          '<td><span class="cell-title">' + esc(r.itemTitle || r.itemId || '—') + '</span>' +
+            '<span class="cell-sub">' + esc(r.itemId || '') + '</span></td>' +
+          '<td>' + esc(r.fromName || '—') + (r.fromStudentId ? '<span class="cell-sub">' + esc(r.fromStudentId) + '</span>' : '') + '</td>' +
+          '<td>' + esc(r.toName || '—') + (r.toStudentId ? '<span class="cell-sub">' + esc(r.toStudentId) + '</span>' : '') + '</td>' +
+          '<td><span class="badge badge--' + (score >= 4 ? 'ok' : 'warn') + '">' + score.toFixed(1) + ' 星</span></td>' +
+          '<td>' + esc(r.comment || '—') + '</td>' +
+          '</tr>';
+      }).join('');
+
+      el('admin-view').innerHTML =
+        '<section class="admin-panel">' +
+          '<div class="panel-head"><div><h2>评价管理</h2><p>共 ' + (d.total != null ? d.total : list.length) +
+            ' 条 · 展示真实评价双方姓名，便于核实交易与信用纠纷</p></div></div>' +
+          '<div class="admin-table-wrap"><table class="admin-table" style="min-width:780px">' +
+            '<thead><tr><th>时间</th><th>条目</th><th>评价人</th><th>被评价人</th><th>评分</th><th>评语</th></tr></thead>' +
+            '<tbody>' + (rows || '<tr><td colspan="6">暂无信用评价</td></tr>') + '</tbody>' +
+          '</table></div>' +
+        '</section>';
+    });
+  }
+
+  /* ===================================================================== */
   /* 视图：反馈处理                                                        */
   /* ===================================================================== */
 
   function loadFeedback() {
-    var url = '/api/admin/feedback' + (state.feedback.status ? '?status=' + encodeURIComponent(state.feedback.status) : '');
-    API.get(url).then(function (res) {
+    var qs = [];
+    if (state.feedback.status) qs.push('status=' + encodeURIComponent(state.feedback.status));
+    if (state.feedback.from) qs.push('from=' + encodeURIComponent(state.feedback.from));
+    if (state.feedback.to) qs.push('to=' + encodeURIComponent(state.feedback.to));
+    var url = '/api/admin/feedback' + (qs.length ? '?' + qs.join('&') : '');    API.get(url).then(function (res) {
       if (!res.ok) return renderError(res);
       var list = res.data.feedback || [];
 
@@ -934,6 +1058,7 @@
         '<section class="admin-panel">' +
           '<div class="panel-head"><div><h2>反馈处理</h2><p>共 ' + list.length + ' 条 · 回复后会自动向提交者发送站内消息</p></div>' +
             '<div class="admin-toolbar">' + tabs + '</div></div>' +
+          dateFilterForm('feedback-filter', state.feedback) +
           '<div class="fb-list">' + (cards || '<div class="admin-empty">这里还没有反馈</div>') + '</div>' +
         '</section>';
     });
@@ -943,8 +1068,21 @@
   /* 视图：操作日志                                                        */
   /* ===================================================================== */
 
+  /** 反馈 / 日志共用的起止日期筛选栏 */
+  function dateFilterForm(id, range) {
+    return '<form class="admin-toolbar" id="' + id + '" style="margin-bottom:14px">' +
+      '<label class="admin-field">起始日期<input type="date" name="from" value="' + esc(range.from || '') + '" aria-label="起始日期"></label>' +
+      '<label class="admin-field">结束日期<input type="date" name="to" value="' + esc(range.to || '') + '" aria-label="结束日期"></label>' +
+      '<button type="submit" class="abtn abtn--primary abtn--sm">筛选</button>' +
+      '<button type="button" class="abtn abtn--ghost abtn--sm" data-act="reset-' + id.replace('-filter', '') + '">重置</button>' +
+      '</form>';
+  }
+
   function loadLogs() {
-    API.get('/api/admin/logs?limit=100').then(function (res) {
+    var qs = ['limit=100'];
+    if (state.logs.from) qs.push('from=' + encodeURIComponent(state.logs.from));
+    if (state.logs.to) qs.push('to=' + encodeURIComponent(state.logs.to));
+    API.get('/api/admin/logs?' + qs.join('&')).then(function (res) {
       if (!res.ok) return renderError(res);
       var logs = res.data.logs || [];
       var rows = logs.map(function (l) {
@@ -967,6 +1105,7 @@
       el('admin-view').innerHTML =
         '<section class="admin-panel">' +
           '<div class="panel-head"><div><h2>操作日志</h2><p>最近 100 条 · 仅管理员可见</p></div></div>' +
+          dateFilterForm('logs-filter', state.logs) +
           '<div class="admin-table-wrap"><table class="admin-table" style="min-width:760px">' +
             '<thead><tr><th>时间</th><th>操作人</th><th>动作</th><th>对象</th><th>详情</th></tr></thead>' +
             '<tbody>' + (rows || '<tr><td colspan="5">暂无操作记录</td></tr>') + '</tbody>' +
@@ -1135,6 +1274,18 @@
       return;
     }
 
+    if (act === 'reset-feedback') {
+      state.feedback = { status: '', from: '', to: '' };
+      loadFeedback();
+      return;
+    }
+
+    if (act === 'reset-logs') {
+      state.logs = { from: '', to: '' };
+      loadLogs();
+      return;
+    }
+
     if (act === 'save-feedback') {
       var card = t.closest('.fb-card');
       if (!card) return;
@@ -1201,6 +1352,20 @@
       state.roster.role = form.elements.role.value;
       state.roster.status = form.elements.status.value;
       loadRoster();
+      return;
+    }
+    if (form.id === 'feedback-filter') {
+      e.preventDefault();
+      state.feedback.from = form.elements.from.value;
+      state.feedback.to = form.elements.to.value;
+      loadFeedback();
+      return;
+    }
+    if (form.id === 'logs-filter') {
+      e.preventDefault();
+      state.logs.from = form.elements.from.value;
+      state.logs.to = form.elements.to.value;
+      loadLogs();
     }
   }
 

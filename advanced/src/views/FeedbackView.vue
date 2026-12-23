@@ -7,7 +7,7 @@ const ui = useUiStore()
 const errors = reactive({})
 const form = reactive({ name: '', contact: '', type: '功能建议', content: '' })
 
-function submit() {
+async function submit() {
   Object.keys(errors).forEach((k) => delete errors[k])
   ;['name', 'contact', 'type', 'content'].forEach((key) => {
     if (!String(form[key] || '').trim()) errors[key] = '这一项不能为空'
@@ -20,19 +20,19 @@ function submit() {
   if (content && content.length < 10) errors.content = '再多写几句吧（至少 10 个字）'
   if (Object.keys(errors).length) { ui.toast('请把表单填写完整', 'warn'); return }
 
-  const row = dataStore.addFeedback({
+  const row = await dataStore.addFeedback({
     name: form.name.trim(), contact, type: form.type, content
   })
+  if (!row) return
   form.name = ''
   form.contact = ''
   form.content = ''
   ui.confirm({
     title: '已经收到啦',
-    message: `感谢你的建议！反馈编号 F${String(dataStore.feedback.length).padStart(3, '0')}，我们会在 3 个工作日内阅读。`,
+    message: `感谢你的建议！反馈编号 ${row.id}，我们会在 3 个工作日内阅读。`,
     confirmText: '好的',
     cancelText: '继续逛逛'
   })
-  return row
 }
 </script>
 
@@ -54,7 +54,7 @@ function submit() {
         <label class="field" :class="{ 'has-error': errors.type }"><span>反馈类型</span><select v-model="form.type"><option>功能建议</option><option>问题反馈</option><option>内容纠错</option><option>其他</option></select><small class="field-error">{{ errors.type }}</small></label>
         <label class="field" :class="{ 'has-error': errors.content }"><span>详细内容</span><textarea v-model="form.content" rows="6" placeholder="至少 10 个字，描述得越具体越好…"></textarea><small class="field-error">{{ errors.content }}</small></label>
         <button type="submit" class="btn btn--primary">提交反馈</button>
-        <p class="feedback-note">反馈会保存在本机浏览器中，仅用于本地演示。</p>
+        <p class="feedback-note">{{ dataStore.online ? '反馈会提交到校园生活志后端，管理员可在后台查看。' : '反馈会保存在本机浏览器中，仅用于本地演示。' }}</p>
       </form>
     </section>
   </div>

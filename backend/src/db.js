@@ -6,9 +6,13 @@
 const path = require('node:path');
 const fs = require('node:fs');
 const { DatabaseSync } = require('node:sqlite');
+const { ApiError } = require('./lib/http');
 
 const DATA_DIR = path.join(__dirname, '..', 'data');
 if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
+
+const UPLOADS_DIR = path.join(DATA_DIR, 'uploads');
+if (!fs.existsSync(UPLOADS_DIR)) fs.mkdirSync(UPLOADS_DIR, { recursive: true });
 
 const DB_FILE = process.env.CAMPUS_DB || path.join(DATA_DIR, 'campus.db');
 const db = new DatabaseSync(DB_FILE);
@@ -89,7 +93,12 @@ function initSchema() {
       title TEXT,
       body TEXT,
       read INTEGER NOT NULL DEFAULT 0,
-      created_at TEXT NOT NULL
+      created_at TEXT NOT NULL,
+      parent_id TEXT,
+      item_id TEXT,
+      sender_id TEXT,
+      sender_name TEXT,
+      reply_to_name TEXT
     );
 
     CREATE TABLE IF NOT EXISTS audit_logs (
@@ -139,6 +148,19 @@ function initSchema() {
     );
     CREATE INDEX IF NOT EXISTS idx_rename_user ON rename_requests(user_id);
     CREATE INDEX IF NOT EXISTS idx_rename_status ON rename_requests(status);
+
+    -- 信用评价：每条已完成交易双方各可评价一次（UNIQUE(item_id, from_user_id)）
+    CREATE TABLE IF NOT EXISTS ratings (
+      id TEXT PRIMARY KEY,
+      item_id TEXT NOT NULL,
+      from_user_id TEXT NOT NULL,
+      to_user_id TEXT NOT NULL,
+      score INTEGER NOT NULL CHECK(score BETWEEN 1 AND 5),
+      comment TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL,
+      UNIQUE(item_id, from_user_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_ratings_to ON ratings(to_user_id);
   `);
 
   // 兼容已有数据库：users 表补 identity（身份类别）与 identity_label（具体身份）两列
@@ -154,6 +176,24 @@ function initSchema() {
   if (itemCols.indexOf('anonymous') === -1) {
     db.exec('ALTER TABLE items ADD COLUMN anonymous INTEGER NOT NULL DEFAULT 0');
   }
+  // 兼容已有数据库：messages 表补留言双向回复相关列
+  const msgCols = db.prepare('PRAGMA table_info(messages)').all().map((c) => c.name);
+  [
+    ['parent_id', 'TEXT'],
+    ['item_id', 'TEXT'],
+    ['sender_id', 'TEXT'],
+    ['sender_name', 'TEXT'],
+    ['reply_to_name', 'TEXT']
+  ].forEach((pair) => {
+    if (msgCols.indexOf(pair[0]) === -1) {
+      db.exec('ALTER TABLE messages ADD COLUMN ' + pair[0] + ' ' + pair[1]);
+    }
+  });
+  // 索引需在新列补齐后创建，兼容旧库平滑迁移
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_messages_parent ON messages(parent_id);
+    CREATE INDEX IF NOT EXISTS idx_messages_item ON messages(item_id);
+  `);
 }
 
 function now() {
@@ -165,6 +205,60 @@ function uid(prefix) {
   seq = (seq + 1) % 1296;
   return (prefix || 'id') + '-' + Date.now().toString(36) + '-' +
     Math.random().toString(36).slice(2, 7) + seq.toString(36);
+}
+
+/** 信用聚合：按评价表统计均分、条数与等级（无评价时 avgScore = null） */
+function creditOf(userId) {
+  const r = db.prepare('SELECT COUNT(*) AS n, COALESCE(SUM(score), 0) AS s FROM ratings WHERE to_user_id = ?').get(userId);
+  const count = r.n;
+  const avgScore = count ? Number((r.s / count).toFixed(1)) : null;
+  let level = '暂无评价';
+  if (count > 0) {
+    if (avgScore >= 4.5) level = '优秀';
+    else if (avgScore >= 3.5) level = '良好';
+    else if (avgScore >= 2.5) level = '一般';
+    else level = '待提升';
+  }
+  return { avgScore, count, level };
+}
+
+/** 已完成条目的双方参与者：lost 已归还 / errand 已完成 / idle 已售；未终态返回 null */
+function completedParticipants(row) {
+  if (!row) return null;
+  let extra = {};
+  try { extra = JSON.parse(row.extra || '{}'); } catch (e) { extra = {}; }
+  if (row.type === 'lost' && row.status === '已归还') return [row.owner_id, extra.claimedById];
+  if (row.type === 'errand' && row.status === '已完成') return [row.owner_id, extra.acceptedById];
+  if (row.type === 'idle' && row.status === '已售') return [row.owner_id, extra.buyerId];
+  return null;
+}
+
+/** 校验图片地址：允许上传落盘的 /uploads/<文件名>，兼容既有 dataURL / http(s) / images / screenshots */
+function cleanImage(value) {
+  if (!value) return '';
+  const s = String(value);
+  if (s.length > 2 * 1024 * 1024) throw new ApiError(413, '图片体积过大，请压缩后再上传', 'IMAGE_TOO_LARGE');
+  if (!/^(https?:\/\/|data:image\/|images\/|\.?\/?screenshots\/|\/uploads\/[A-Za-z0-9._-]+$)/i.test(s)) {
+    throw new ApiError(400, '图片地址格式不合法', 'INVALID_IMAGE');
+  }
+  return s;
+}
+
+/** 用户站内消息（含留言双向回复字段；opts.itemId 可按条目过滤） */
+function userMessages(userId, opts) {
+  opts = opts || {};
+  const sql = 'SELECT * FROM messages WHERE user_id = ?' + (opts.itemId ? ' AND item_id = ?' : '') + ' ORDER BY created_at DESC LIMIT 100';
+  const rows = opts.itemId ? db.prepare(sql).all(userId, String(opts.itemId)) : db.prepare(sql).all(userId);
+  return rows.map((m) => {
+    const parent = m.parent_id ? db.prepare('SELECT sender_name FROM messages WHERE id = ?').get(m.parent_id) : null;
+    return {
+      id: m.id, title: m.title, body: m.body, read: !!m.read, date: m.created_at,
+      parentId: m.parent_id || null, itemId: m.item_id || null,
+      senderId: m.sender_id || null, senderName: m.sender_name || '',
+      replyToName: m.reply_to_name || '',
+      parentSenderName: (parent && parent.sender_name) || m.reply_to_name || ''
+    };
+  });
 }
 
 /** 把 SQLite 行转为前端口径的用户对象（不含密码哈希） */
@@ -179,7 +273,7 @@ function toUser(row) {
     identityLabel: row.identity_label || '',
     status: row.status,
     points: row.points,
-    credit: row.credit,
+    credit: creditOf(row.id),
     tasksDone: row.tasks_done,
     joined: row.joined,
     createdAt: row.created_at
@@ -220,7 +314,14 @@ function toItem(row, opts) {
     if (extra[k] !== undefined && extra[k] !== null && extra[k] !== '') item[k] = extra[k];
   });
   if (item.tags === undefined) item.tags = [];
+  // 当前登录用户对该条目的评价（仅本人可见，不泄露他人评分明细）
+  item.myRating = opts.viewerId
+    ? (db.prepare('SELECT score, comment FROM ratings WHERE item_id = ? AND from_user_id = ?').get(row.id, opts.viewerId) || null)
+    : null;
   return item;
 }
 
-module.exports = { db, DB_FILE, initSchema, now, uid, toUser, toItem };
+module.exports = {
+  db, DB_FILE, UPLOADS_DIR, initSchema, now, uid,
+  toUser, toItem, creditOf, completedParticipants, cleanImage, userMessages
+};
