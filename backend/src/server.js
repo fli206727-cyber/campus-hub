@@ -124,9 +124,12 @@ const server = app.listen(PORT, HOST, () => {
   console.log('  → 管理后台：http://localhost:' + PORT + '/admin.html');
   console.log('  → 接口地址：http://localhost:' + PORT + '/api/health');
   console.log('  演示账号：');
-  console.log('    超级管理员  李婕 / 20260001');
-  console.log('    管理员      管理员 / admin123456');
-  console.log('    普通用户    林知夏 / 5224210101');
+  console.log('    超级管理员  李婕 / 20260000001');
+  console.log('    管理员      管理员 / admin123456（工号 90000000001）');
+  console.log('    普通用户    林知夏 / 52242101001');
+  if (!process.env.JWT_SECRET) {
+    console.log('  [安全提示] 未设置 JWT_SECRET，当前使用开发默认密钥；生产部署请通过环境变量设置 JWT_SECRET');
+  }
   console.log('');
 });
 

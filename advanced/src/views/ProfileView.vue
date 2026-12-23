@@ -13,6 +13,8 @@ const ui = useUiStore()
 
 const tab = ref('publish')
 const user = computed(() => userStore.session)
+// 学生显示「学号」，校园员工 / 职能部门显示「工号」
+const idLabel = computed(() => (user.value && user.value.identity && user.value.identity !== 'student' ? '工号' : '学号'))
 
 const published = computed(() => {
   const rows = []
@@ -71,7 +73,7 @@ onMounted(() => {
       <div class="profile-avatar" aria-hidden="true">{{ user.username.slice(0, 1) }}</div>
       <div>
         <h1>{{ user.username }}</h1>
-        <p>学号 {{ user.studentId }} · 加入于 {{ user.joined }}</p>
+        <p>{{ idLabel }} {{ user.studentId }}<template v-if="user.identityLabel"> · {{ user.identityLabel }}</template> · 加入于 {{ user.joined }}</p>
       </div>
       <div class="profile-score">
         <div class="points">{{ user.points.toLocaleString('zh-CN') }}</div>

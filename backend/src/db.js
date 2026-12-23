@@ -104,7 +104,56 @@ function initSchema() {
       created_at TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_logs(created_at);
+
+    -- 注册名单（白名单）：注册 / 登录时按「姓名 + 11 位学号 / 工号」精确配对
+    -- kind: student 学生 | staff 校园员工 | admin 教职工 / 职能部门
+    -- role: 注册成功后写入 users.role（user / admin / superadmin），与 kind 独立设置
+    CREATE TABLE IF NOT EXISTS roster (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      code TEXT NOT NULL UNIQUE,
+      kind TEXT NOT NULL DEFAULT 'student',
+      title TEXT,
+      dept TEXT,
+      role TEXT NOT NULL DEFAULT 'user',
+      used_by TEXT,
+      used_at TEXT,
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_roster_code ON roster(code);
+    CREATE INDEX IF NOT EXISTS idx_roster_name ON roster(name);
+
+    -- 改名申请：用户提交新姓名 → 管理员审核通过后才真正更新（users / items / roster 同步）
+    -- status: pending 待审核 | approved 已通过 | rejected 已拒绝
+    CREATE TABLE IF NOT EXISTS rename_requests (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      old_name TEXT NOT NULL,
+      new_name TEXT NOT NULL,
+      reason TEXT,
+      status TEXT NOT NULL DEFAULT 'pending',
+      review_note TEXT,
+      reviewed_by TEXT,
+      reviewed_at TEXT,
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_rename_user ON rename_requests(user_id);
+    CREATE INDEX IF NOT EXISTS idx_rename_status ON rename_requests(status);
   `);
+
+  // 兼容已有数据库：users 表补 identity（身份类别）与 identity_label（具体身份）两列
+  const userCols = db.prepare('PRAGMA table_info(users)').all().map((c) => c.name);
+  if (userCols.indexOf('identity') === -1) {
+    db.exec("ALTER TABLE users ADD COLUMN identity TEXT DEFAULT 'student'");
+  }
+  if (userCols.indexOf('identity_label') === -1) {
+    db.exec("ALTER TABLE users ADD COLUMN identity_label TEXT DEFAULT ''");
+  }
+  // 兼容已有数据库：items 表补 anonymous（匿名发布标记，1 = 前台隐藏真实发布者、后台可见）
+  const itemCols = db.prepare('PRAGMA table_info(items)').all().map((c) => c.name);
+  if (itemCols.indexOf('anonymous') === -1) {
+    db.exec('ALTER TABLE items ADD COLUMN anonymous INTEGER NOT NULL DEFAULT 0');
+  }
 }
 
 function now() {
@@ -126,6 +175,8 @@ function toUser(row) {
     username: row.username,
     studentId: row.student_id,
     role: row.role,
+    identity: row.identity || 'student',
+    identityLabel: row.identity_label || '',
     status: row.status,
     points: row.points,
     credit: row.credit,
@@ -135,11 +186,18 @@ function toUser(row) {
   };
 }
 
-/** 把 SQLite 行转为前端口径的条目对象（与 js/data.js 字段保持一致） */
-function toItem(row) {
+/**
+ * 把 SQLite 行转为前端口径的条目对象（与 js/data.js 字段保持一致）
+ * 匿名发布：默认对外隐藏真实发布者（owner 显示「匿名同学」、ownerId 置空）；
+ * 传入 { reveal: true } 时返回真实发布者（本人 / 管理员后台）。
+ */
+function toItem(row, opts) {
   if (!row) return null;
+  opts = opts || {};
   let extra = {};
   try { extra = JSON.parse(row.extra || '{}'); } catch (e) { extra = {}; }
+  const anonymous = !!row.anonymous || extra.anonymous === true;
+  const hidden = anonymous && !opts.reveal;
   const item = {
     id: row.id,
     type: row.type,
@@ -151,8 +209,9 @@ function toItem(row) {
     reward: row.reward || 0,
     price: row.price || 0,
     image: row.image,
-    owner: row.owner_name,
-    ownerId: row.owner_id,
+    anonymous: anonymous,
+    owner: hidden ? '匿名同学' : row.owner_name,
+    ownerId: hidden ? null : row.owner_id,
     createdAt: row.created_at,
     updatedAt: row.updated_at
   };

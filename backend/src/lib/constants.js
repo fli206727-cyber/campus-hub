@@ -35,4 +35,11 @@ const PRICING = {
   PLATFORM_FEE_RATE: 0
 };
 
-module.exports = { TYPES, CATEGORIES, STATUSES, DEFAULT_STATUS, ID_PREFIX, PRICING };
+/**
+ * 注册名单的身份类别（与前端 js/data.js 的 roster.kind 保持一致）
+ * 身份类别（学生 / 校园员工 / 教职工·职能部门）与账号角色（普通用户 / 管理员）是两个独立维度，
+ * 管理员新增名单时可分别选择。
+ */
+const ROSTER_KINDS = { student: '学生', staff: '校园员工', admin: '教职工 / 职能部门' };
+
+module.exports = { TYPES, CATEGORIES, STATUSES, DEFAULT_STATUS, ID_PREFIX, PRICING, ROSTER_KINDS };

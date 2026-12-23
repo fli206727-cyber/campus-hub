@@ -19,6 +19,21 @@ function getRow(id) {
   return row;
 }
 
+/**
+ * 匿名发布条目对谁展示真实发布者：
+ * 非匿名条目所有人可见；匿名条目仅发布者本人与管理员可见。
+ */
+function revealFor(row, user) {
+  if (!row.anonymous) return true;
+  if (!user) return false;
+  return user.id === row.owner_id || isAdmin(user);
+}
+
+/** 按访问者身份序列化条目（匿名条目对普通访客隐藏 owner / ownerId） */
+function itemFor(row, user) {
+  return toItem(row, { reveal: revealFor(row, user) });
+}
+
 function cleanText(v, max) {
   if (v == null) return '';
   return String(v).trim().slice(0, max || 500);
@@ -124,7 +139,8 @@ router.get('/', wrap((req, res) => {
   if (req.query.status) { where.push('status = ?'); params.push(String(req.query.status)); }
   if (req.query.ownerId) { where.push('owner_id = ?'); params.push(String(req.query.ownerId)); }
   if (req.query.q) {
-    where.push('(title LIKE ? OR description LIKE ? OR place LIKE ? OR owner_name LIKE ?)');
+    // 匿名发布的内容不参与「按发布者姓名」搜索，避免通过搜索反查真实发布者
+    where.push('(title LIKE ? OR description LIKE ? OR place LIKE ? OR (anonymous = 0 AND owner_name LIKE ?))');
     const like = '%' + String(req.query.q).trim().slice(0, 40) + '%';
     params.push(like, like, like, like);
   }
@@ -135,11 +151,12 @@ router.get('/', wrap((req, res) => {
   const rows = db.prepare(
     'SELECT * FROM items ' + whereSql + ' ORDER BY created_at DESC, id ASC LIMIT ? OFFSET ?'
   ).all(...params, limit, (page - 1) * limit);
-  ok(res, { items: rows.map(toItem), total, page, limit });
+  ok(res, { items: rows.map((row) => itemFor(row, req.user)), total, page, limit });
 }));
 
 router.get('/:id', wrap((req, res) => {
-  const item = toItem(getRow(req.params.id));
+  const row = getRow(req.params.id);
+  const item = itemFor(row, req.user);
   let favorited = false;
   if (req.user) {
     favorited = !!db.prepare('SELECT 1 AS x FROM favorites WHERE user_id = ? AND item_id = ?').get(req.user.id, item.id);
@@ -194,15 +211,16 @@ router.post('/', authRequired, requirePerm('item:create'), wrap((req, res) => {
   tx(() => {
     if (type !== 'idle' && reward > 0) pricing.holdEscrow(req.user.id, reward, title, id);
     db.prepare(`
-      INSERT INTO items (id, type, category, title, description, place, status, owner_id, owner_name, reward, price, image, extra, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO items (id, type, category, title, description, place, status, owner_id, owner_name, reward, price, image, extra, anonymous, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       id, type, category, title, desc, place, DEFAULT_STATUS[type],
       req.user.id, req.user.username, reward, price,
-      cleanImage(body.image), JSON.stringify(extra), ts, ts
+      cleanImage(body.image), JSON.stringify(extra), body.anonymous === true ? 1 : 0, ts, ts
     );
   });
-  ok(res, { item: toItem(getRow(id)), points: db.prepare('SELECT points FROM users WHERE id = ?').get(req.user.id).points },
+  // 发布者本人可见真实发布者信息（便于在个人中心与详情页管理自己的匿名内容）
+  ok(res, { item: toItem(getRow(id), { reveal: true }), points: db.prepare('SELECT points FROM users WHERE id = ?').get(req.user.id).points },
     type === 'idle' ? '发布成功' : (reward > 0 ? '发布成功，已托管 ' + reward + ' 积分' : '发布成功'));
 }));
 
@@ -237,6 +255,7 @@ router.patch('/:id', authRequired, wrap((req, res) => {
     sets.push('category = ?'); params.push(category);
   }
   if (body.image !== undefined) { sets.push('image = ?'); params.push(cleanImage(body.image)); }
+  if (body.anonymous !== undefined) { sets.push('anonymous = ?'); params.push(body.anonymous === true ? 1 : 0); }
 
   let escrowDiff = 0;
   if (type === 'idle' && body.price !== undefined) {
@@ -283,7 +302,7 @@ router.patch('/:id', authRequired, wrap((req, res) => {
     if (escrowDiff !== 0 && row.owner_id) pricing.adjustEscrow(row.owner_id, escrowDiff, row.title, row.id);
     db.prepare('UPDATE items SET ' + sets.join(', ') + ' WHERE id = ?').run(...params);
   });
-  ok(res, { item: toItem(getRow(row.id)) }, '已保存');
+  ok(res, { item: toItem(getRow(row.id), { reveal: true }) }, '已保存');
 }));
 
 router.delete('/:id', authRequired, wrap((req, res) => {
@@ -460,7 +479,7 @@ router.post('/:id/actions', authRequired, requirePerm('item:operate'), wrap((req
 
   const freshUser = db.prepare('SELECT * FROM users WHERE id = ?').get(viewer.id);
   ok(res, {
-    item: toItem(getRow(row.id)),
+    item: itemFor(getRow(row.id), viewer),
     points: freshUser ? freshUser.points : undefined
   }, result.message || '操作成功');
 }));

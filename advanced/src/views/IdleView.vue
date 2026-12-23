@@ -53,7 +53,7 @@ onBeforeUnmount(() => { if (timer) window.clearTimeout(timer) })
 function resetForm() {
   Object.assign(form, {
     title: '', category: SEED.categories.idle[0], price: 30, place: '',
-    deduct: 0.5, desc: '', image: SEED.images.book
+    deduct: 0.5, desc: '', image: SEED.images.book, anonymous: false
   })
   Object.keys(errors).forEach((k) => delete errors[k])
 }
@@ -73,6 +73,7 @@ function submit() {
     price: Number(form.price) || 1, deduct: Number(form.deduct) || 0.5,
     desc: form.desc.trim(), image: form.image || SEED.images.book,
     tags: ['新上架', form.category], status: '在售',
+    anonymous: !!form.anonymous,
     owner: userStore.session.username, ownerId: userStore.session.id,
     credit: userStore.session.credit || 5
   })
@@ -140,6 +141,7 @@ function toggleFavorite(id) {
         <label class="field"><span>积分抵扣比例</span><select v-model.number="form.deduct"><option :value="0.3">30%</option><option :value="0.5">50%</option><option :value="0.6">60%</option></select></label>
         <label class="field field--wide" :class="{ 'has-error': errors.desc }"><span>描述</span><textarea v-model="form.desc" rows="4" placeholder="购入时间、使用痕迹、附赠的小东西…"></textarea><small class="field-error">{{ errors.desc }}</small></label>
         <div class="field field--wide"><span>物品照片</span><ImagePicker v-model="form.image" :fallback="SEED.images.book" /></div>
+        <label class="field field--wide"><span class="inline-label">发布身份</span><label class="check-line"><input v-model="form.anonymous" type="checkbox"><span>匿名发布（前台不显示真实姓名）</span></label></label>
       </form>
     </AppModal>
   </div>

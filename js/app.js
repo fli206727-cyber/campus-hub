@@ -435,6 +435,7 @@
         '<label class="field"><span>日期</span><input name="date" type="date" value="' + new Date().toISOString().slice(0, 10) + '"></label>' +
         '<label class="field"><span>认领特征问题</span><input name="question" placeholder="例如：卡片背面贴纸是什么？" maxlength="50"></label>' +
         '<label class="field"><span>正确答案</span><input name="answer" placeholder="例如：银杏叶" maxlength="30"></label>' +
+        '<label class="field field--wide"><label class="check-line"><input type="checkbox" name="anonymous"><span>匿名发布（前台不显示真实姓名，管理员后台仍可查看真实发布者）</span></label></label>' +
         placeDataList() +
         '</form>',
       onConfirm: function (root) {
@@ -450,6 +451,7 @@
           date: val(form, 'date') || new Date().toISOString().slice(0, 10),
           question: val(form, 'question'), answer: val(form, 'answer'),
           tags: ['新发布', val(form, 'category')],
+          anonymous: !!(form.elements.anonymous && form.elements.anonymous.checked),
           owner: u.username, ownerId: u.id
         }).then(function (res) {
           if (!res.ok) { UI.toast(res.message || '发布失败，请稍后重试', 'error'); return; }
@@ -508,6 +510,7 @@
         '<label class="field"><span>截止时间</span><select name="deadlineHours"><option value="2">2 小时后</option><option value="4" selected>4 小时后</option><option value="8">8 小时后</option><option value="24">明天此时</option></select></label>' +
         '<label class="field field--wide"><span>详细说明</span><textarea name="desc" rows="4" placeholder="取件码、送达位置、注意事项…"></textarea></label>' +
         '<div class="field field--wide"><span>任务照片</span>' + UI.imagePicker({ name: 'image', value: Data.images.parcel }) + '</div>' +
+        '<label class="field field--wide"><label class="check-line"><input type="checkbox" name="anonymous"><span>匿名发布（前台不显示真实姓名，管理员后台仍可查看真实发布者）</span></label></label>' +
         placeDataList() +
         '</form>',
       onConfirm: function (root) {
@@ -523,6 +526,7 @@
           deadline: new Date(Date.now() + hours * 3600000).toISOString(),
           desc: val(form, 'desc'), image: pickedImage(root, 'image', 'parcel'),
           tags: ['新发布', val(form, 'category')], credit: u.credit || 5,
+          anonymous: !!(form.elements.anonymous && form.elements.anonymous.checked),
           owner: u.username, ownerId: u.id
         }).then(function (res) {
           if (!res.ok) { UI.toast(res.message || '发布失败，请稍后重试', 'error'); return; }
@@ -606,6 +610,7 @@
         '<p class="field-note">1 元 = 10 积分；成交时买家抵扣的积分（标价 × 比例 × 10）同额转给卖家，剩余部分线下结清，平台不抽成。</p>' +
         '<label class="field field--wide"><span>描述</span><textarea name="desc" rows="4" placeholder="购入时间、使用痕迹、附赠的小东西…"></textarea></label>' +
         '<div class="field field--wide"><span>物品照片</span>' + UI.imagePicker({ name: 'image', value: Data.images.book }) + '</div>' +
+        '<label class="field field--wide"><label class="check-line"><input type="checkbox" name="anonymous"><span>匿名发布（前台不显示真实姓名，管理员后台仍可查看真实发布者）</span></label></label>' +
         placeDataList() +
         '</form>',
       onConfirm: function (root) {
@@ -617,6 +622,7 @@
           price: Number(val(form, 'price')) || 1, deduct: Number(val(form, 'deduct')) || 0.5,
           desc: val(form, 'desc'), image: pickedImage(root, 'image', 'book'),
           tags: ['新上架', val(form, 'category')],
+          anonymous: !!(form.elements.anonymous && form.elements.anonymous.checked),
           owner: u.username, ownerId: u.id, credit: u.credit || 5
         }).then(function (res) {
           if (!res.ok) { UI.toast(res.message || '发布失败，请稍后重试', 'error'); return; }
@@ -651,10 +657,10 @@
     var typeName = { lost: '失物招领', errand: '跑腿任务', idle: '校园闲置' }[type];
     var label = type === 'lost' ? (item.kind + ' · ' + item.category) : item.category;
     var meta = type === 'lost'
-      ? [['地点', item.place], ['时间', item.date], ['悬赏', item.reward + ' 积分'], ['发布者', item.owner]]
+      ? [['地点', item.place], ['时间', item.date], ['悬赏', item.reward + ' 积分'], ['发布者', Store.ownerLabel(item)]]
       : type === 'errand'
-        ? [['路线', item.place], ['酬劳', item.reward + ' 积分'], ['截止', UI.formatFullDate(item.deadline)], ['发布者', item.owner]]
-        : [['成色', (item.tags || []).join(' / ')], ['位置', item.place], ['价格', '¥' + item.price], ['发布者', item.owner]];
+        ? [['路线', item.place], ['酬劳', item.reward + ' 积分'], ['截止', UI.formatFullDate(item.deadline)], ['发布者', Store.ownerLabel(item)]]
+        : [['成色', (item.tags || []).join(' / ')], ['位置', item.place], ['价格', '¥' + item.price], ['发布者', Store.ownerLabel(item)]];
 
     var asideValue = type === 'lost' ? item.reward + ' <small>积分悬赏</small>'
       : type === 'errand' ? '+' + item.reward + ' <small>积分酬劳</small>'
@@ -761,11 +767,12 @@
   }
 
   function contactOwner(item) {
+    var ownerName = Store.ownerLabel(item) || '发布者';
     UI.openModal({
-      title: '联系 ' + escape(item.owner || '发布者'),
+      title: '联系 ' + escape(ownerName),
       subtitle: '请说明你是从「校园生活志」看到的，礼貌沟通更容易成功。',
       confirmText: '知道了',
-      body: '<div class="contact-box"><p><span>发布者</span><b>' + escape(item.owner || '—') + '</b></p>' +
+      body: '<div class="contact-box"><p><span>发布者</span><b>' + escape(ownerName) + '</b></p>' +
         '<p><span>物品 / 任务</span><b>' + escape(item.title) + '</b></p>' +
         '<p><span>地点</span><b>' + escape(item.place || '校园内') + '</b></p>' +
         '<p class="contact-hint">建议约在图书馆一楼大厅、食堂门口等人多明亮的地方见面。</p></div>'
@@ -1030,8 +1037,8 @@
           if (!res.ok) { setError(forms.login, 'password', res.message); UI.toast(res.message, 'error'); return; }
           UI.toast('欢迎回来，' + res.user.username);
           UI.renderHeader('home');
-          // 管理员 / 超级管理员登录后直接进入管理后台
-          if (res.role === 'admin' || res.role === 'superadmin') {
+          // 管理员 / 超级管理员登录后直接进入管理后台（仅在线模式，后台依赖后端接口）
+          if ((res.role === 'admin' || res.role === 'superadmin') && Store.isOnline()) {
             global.setTimeout(function () { global.location.href = 'admin.html'; }, 550);
             return;
           }
@@ -1044,13 +1051,19 @@
         e.preventDefault();
         if (!requireFields(forms.register, ['username', 'studentId', 'confirmId'])) return;
         var sid = val(forms.register, 'studentId');
-        if (!/^\d{6,12}$/.test(sid)) { setError(forms.register, 'studentId', '学号应为 6–12 位数字'); return; }
-        if (val(forms.register, 'confirmId') !== sid) { setError(forms.register, 'confirmId', '两次学号不一致'); return; }
+        if (!/^\d{11}$/.test(sid)) { setError(forms.register, 'studentId', '学号 / 工号应为 11 位数字'); return; }
+        if (val(forms.register, 'confirmId') !== sid) { setError(forms.register, 'confirmId', '两次输入的学号 / 工号不一致'); return; }
         var btn = forms.register.querySelector('button[type="submit"]');
         if (btn) btn.disabled = true;
         Store.register({ username: val(forms.register, 'username'), studentId: sid }).then(function (res) {
           if (btn) btn.disabled = false;
-          if (!res.ok) { UI.toast(res.message, 'error'); return; }
+          if (!res.ok) {
+            // 未在注册名单 / 姓名与学号不匹配：把原因直接标在学号 / 工号输入框下方
+            clearErrors(forms.register);
+            setError(forms.register, 'studentId', res.message || '注册失败，请稍后重试');
+            UI.toast(res.message || '注册失败，请稍后重试', 'error');
+            return;
+          }
           UI.toast('注册成功，赠送 ' + (PRICING.SIGNUP_BONUS || 70) + ' 积分');
           UI.renderHeader('home');
           global.setTimeout(goBack, 650);
@@ -1067,16 +1080,19 @@
     if (!u) { Store.requireAuth('查看个人中心', 'profile.html'); return; }
     byId('profile-name').textContent = u.username;
     byId('profile-avatar').textContent = u.username.slice(0, 1);
-    byId('profile-id').textContent = '学号 ' + u.studentId + ' · 加入于 ' + u.joined;
+    // 学生显示「学号」，校园员工 / 职能部门显示「工号」，并带上具体身份（如 快递员 / 辅导员）
+    byId('profile-id').textContent = (u.identity === 'student' || !u.identity ? '学号 ' : '工号 ') +
+      u.studentId + (u.identityLabel ? ' · ' + u.identityLabel : '') + ' · 加入于 ' + u.joined;
     byId('profile-points').textContent = u.points.toLocaleString('zh-CN');
     byId('profile-stars').innerHTML = UI.stars(u.credit);
     byId('profile-credit').textContent = Number(u.credit).toFixed(1);
 
-    // 在线模式：显示角色徽标；管理员 / 超级管理员显示后台入口
+    // 在线模式：显示角色徽标；管理员 / 超级管理员显示后台入口（管理后台需要后端签发的令牌，离线演示不显示）
     var roleEl = byId('profile-role');
     if (roleEl && u.role) { roleEl.textContent = Store.roleLabel() || u.role; roleEl.hidden = false; }
     var adminEntry = byId('admin-entry');
-    if (adminEntry && Store.isAdmin()) adminEntry.hidden = false;
+    var hasBackendToken = !!(global.CampusAPI && global.CampusAPI.getToken && global.CampusAPI.getToken());
+    if (adminEntry && Store.isAdmin() && hasBackendToken) adminEntry.hidden = false;
 
     var published = [];
     ['lost', 'errand', 'idle'].forEach(function (type) {
@@ -1092,6 +1108,7 @@
 
     var tabHost = byId('profile-tabs');
     var listHost = byId('profile-list');
+    var currentTab = 'publish';
     var views = {
       publish: function () {
         if (!published.length) return UI.emptyState('还没有发布过内容', '去失物招领、任务墙或闲置角写下第一条。');
@@ -1132,10 +1149,64 @@
               '<b class="' + (plus ? 'is-plus' : 'is-minus') + '">' + (plus ? '+' : '') + r.delta + '</b>' +
               '<span class="balance">' + r.balance + '</span></div>';
           }).join('') + '</div>';
+      },
+      messages: function () {
+        var list = Store.messages() || [];
+        if (!list.length) return UI.emptyState('暂时没有新通知', '账号角色变更、反馈回复等系统通知会出现在这里。');
+        return '<div class="msg-list">' + list.map(function (m) {
+          var unread = !m.read;
+          return '<article class="msg-card' + (unread ? ' is-unread' : '') + '" data-msg-card="' + escape(m.id) + '">' +
+            '<div class="msg-head"><strong>' + (unread ? '<span class="msg-dot" aria-hidden="true"></span>' : '') + escape(m.title || '系统通知') + '</strong>' +
+              '<time>' + UI.formatDate(m.date) + '</time></div>' +
+            '<p>' + escape(m.body || '') + '</p>' +
+            (unread
+              ? '<button type="button" class="btn btn--ghost btn--sm msg-read-btn" data-msg-read="' + escape(m.id) + '">标为已读</button>'
+              : '<span class="msg-read-tag">已读</span>') +
+            '</article>';
+        }).join('') + '</div>';
+      },
+      security: function () {
+        var renames = Store.renameRequests() || [];
+        var pending = renames.filter(function (r) { return r.status === 'pending'; })[0];
+        var historyHtml = '';
+        if (renames.length) {
+          historyHtml = '<div class="profile-form-head" style="margin-top:18px"><h3>我的改名申请</h3>' +
+            '<p>审核结果会同时发送到「消息通知」；被拒绝后可修改姓名重新提交。</p></div>' +
+            '<div class="msg-list">' + renames.map(function (r) {
+              var cls = r.status === 'pending' ? 'is-pending' : (r.status === 'approved' ? 'is-approved' : 'is-rejected');
+              return '<article class="msg-card rename-card">' +
+                '<div class="msg-head"><strong>' + escape(r.oldName || '') + ' → ' + escape(r.newName || '') + '</strong>' +
+                '<span class="rename-status ' + cls + '">' + escape(r.statusLabel || r.status) + '</span></div>' +
+                '<p>申请时间：' + UI.formatDate(r.createdAt) + (r.reason ? ' · 理由：' + escape(r.reason) : '') + '</p>' +
+                (r.reviewNote ? '<p>管理员备注：' + escape(r.reviewNote) + '</p>' : '') +
+                (r.status === 'pending' ? '<p>等待管理员审核，通过后请使用新姓名登录。</p>' : '') +
+                '</article>';
+            }).join('') + '</div>';
+        }
+        return '<form id="form-rename" class="profile-form form-stack" novalidate>' +
+            '<div class="profile-form-head"><h3>申请修改姓名</h3>' +
+              '<p>当前姓名：' + escape(u.username) + '。改名需管理员审核，审核通过后才会生效（同步更新已发布内容与注册名单），通过后请使用新姓名登录。</p></div>' +
+            '<label class="field"><span>新姓名（2–20 个字符）</span><input name="newName" maxlength="20" placeholder="输入新的姓名" autocomplete="off"></label>' +
+            '<label class="field"><span>申请说明（可选，最多 60 字）</span><input name="reason" maxlength="60" placeholder="例如：登记姓名有误"></label>' +
+            (pending ? '<p class="field-note">你有一条待审核的改名申请（' + escape(pending.oldName || '') + ' → ' + escape(pending.newName || '') + '），请等待管理员处理后再提交新申请。</p>' : '') +
+            '<p class="form-error" id="rename-error" aria-live="polite"></p>' +
+            '<button type="submit" class="btn btn--primary"' + (pending ? ' disabled' : '') + '>' + (pending ? '已有待审核申请' : '提交改名申请') + '</button>' +
+          '</form>' + historyHtml +
+          '<form id="form-password" class="profile-form form-stack" novalidate>' +
+          '<div class="profile-form-head"><h3>修改密码</h3>' +
+            '<p>密码默认与学号 / 工号相同，建议修改为只有自己知道的密码；如需更名请在上方提交申请，等待管理员审核通过。</p></div>' +
+          '<label class="field"><span>当前密码</span><input name="oldPassword" type="password" autocomplete="current-password" maxlength="32" placeholder="输入当前密码"></label>' +
+          '<label class="field"><span>新密码（6–32 位）</span><input name="newPassword" type="password" autocomplete="new-password" maxlength="32" placeholder="6–32 位新密码"></label>' +
+          '<label class="field"><span>确认新密码</span><input name="confirmPassword" type="password" autocomplete="new-password" maxlength="32" placeholder="再次输入新密码"></label>' +
+          '<p class="form-error" id="password-error" aria-live="polite"></p>' +
+          '<button type="submit" class="btn btn--primary">保存新密码</button>' +
+          '</form>';
       }
     };
 
     function select(name) {
+      if (!views[name]) name = 'publish';
+      currentTab = name;
       qsa('[data-profile-tab]', tabHost).forEach(function (b) {
         var on = b.getAttribute('data-profile-tab') === name;
         b.classList.toggle('is-active', on);
@@ -1147,6 +1218,30 @@
       var btn = e.target.closest('[data-profile-tab]');
       if (btn) select(btn.getAttribute('data-profile-tab'));
     });
+
+    // 消息通知：点击卡片或「标为已读」按钮 → 标记已读后保持当前 tab 重绘
+    listHost.addEventListener('click', function (e) {
+      var target = e.target.closest('[data-msg-read], [data-msg-card]');
+      if (!target) return;
+      var id = target.getAttribute('data-msg-read') || target.getAttribute('data-msg-card');
+      if (!id) return;
+      Store.markMessageRead(id).then(function () {
+        if (currentTab === 'messages') select('messages');
+      });
+    });
+
+    // 账号安全：修改密码 / 申请改名表单（事件委托挂在 listHost 上，切换 tab 后仍然有效）
+    listHost.addEventListener('submit', function (e) {
+      if (!e.target) return;
+      if (e.target.id === 'form-password') {
+        e.preventDefault();
+        submitPasswordForm(e.target);
+      } else if (e.target.id === 'form-rename') {
+        e.preventDefault();
+        submitRenameForm(e.target, function () { select('security'); });
+      }
+    });
+
     select('publish');
 
     var logoutBtn = byId('logout-btn');
@@ -1168,6 +1263,56 @@
       '<div class="profile-row-side">' + UI.statusBadge(item.status) +
         (showManage ? '<a class="text-link" href="' + detailUrl(type, item.id) + '">管理 →</a>' : '') + '</div>' +
       '</div>';
+  }
+
+  /** 个人中心 · 账号安全：修改密码表单提交 */
+  function submitPasswordForm(form) {
+    var errEl = byId('password-error');
+    function showErr(msg) { if (errEl) errEl.textContent = msg; }
+    var oldPassword = val(form, 'oldPassword');
+    var newPassword = val(form, 'newPassword');
+    var confirmPassword = val(form, 'confirmPassword');
+    if (!oldPassword) { showErr('请填写当前密码'); return; }
+    if (newPassword.length < 6 || newPassword.length > 32) { showErr('新密码长度需为 6–32 位'); return; }
+    if (newPassword !== confirmPassword) { showErr('两次输入的新密码不一致'); return; }
+    showErr('');
+    var btn = form.querySelector('button[type="submit"]');
+    if (btn) btn.disabled = true;
+    Store.changePassword(oldPassword, newPassword).then(function (res) {
+      if (btn) btn.disabled = false;
+      if (!res.ok) {
+        showErr(res.message || '修改失败，请稍后重试');
+        UI.toast(res.message || '修改失败，请稍后重试', 'error');
+        return;
+      }
+      form.reset();
+      showErr('');
+      UI.toast('密码已修改');
+    });
+  }
+
+  /** 个人中心 · 账号安全：提交改名申请（需管理员审核，通过前不生效） */
+  function submitRenameForm(form, onDone) {
+    var errEl = byId('rename-error');
+    function showErr(msg) { if (errEl) errEl.textContent = msg; }
+    var u = user();
+    var newName = val(form, 'newName');
+    var reason = val(form, 'reason');
+    if (newName.length < 2 || newName.length > 20) { showErr('新姓名长度需为 2–20 个字符'); return; }
+    if (u && newName === u.username) { showErr('新姓名与当前姓名相同，无需修改'); return; }
+    showErr('');
+    var btn = form.querySelector('button[type="submit"]');
+    if (btn) btn.disabled = true;
+    Store.requestRename(newName, reason).then(function (res) {
+      if (!res.ok) {
+        if (btn) btn.disabled = false;
+        showErr(res.message || '提交失败，请稍后重试');
+        UI.toast(res.message || '提交失败，请稍后重试', 'error');
+        return;
+      }
+      UI.toast(res.message || '改名申请已提交，等待管理员审核');
+      if (typeof onDone === 'function') onDone();
+    });
   }
 
   /* ===================================================================== */

@@ -87,7 +87,7 @@ async function run() {
   const badLogin = await api('POST', '/api/auth/login', { body: { username: '李婕', password: 'wrong-password' } });
   check('错误密码登录返回 401', badLogin.status === 401, badLogin.status);
 
-  const loginOwner = await api('POST', '/api/auth/login', { body: { username: '李婕', password: '20260001' } });
+  const loginOwner = await api('POST', '/api/auth/login', { body: { username: '李婕', password: '20260000001' } });
   check('超级管理员李婕登录成功', loginOwner.status === 200 && loginOwner.body.data.user.role === 'superadmin');
   const tokenSuper = loginOwner.body.data.token;
 
@@ -95,24 +95,39 @@ async function run() {
   check('管理员登录成功', loginAdmin.status === 200 && loginAdmin.body.data.user.role === 'admin');
   const tokenAdmin = loginAdmin.body.data.token;
 
-  const loginUser = await api('POST', '/api/auth/login', { body: { username: '5224210101', password: '5224210101' } });
+  const loginUser = await api('POST', '/api/auth/login', { body: { username: '52242101001', password: '52242101001' } });
   check('普通用户可用学号登录', loginUser.status === 200 && loginUser.body.data.user.role === 'user');
   const tokenUser = loginUser.body.data.token;
   const userLin = loginUser.body.data.user;
 
   const me = await api('GET', '/api/auth/me', { token: tokenUser });
-  check('携带 token 可获取当前用户', me.status === 200 && me.body.data.user.studentId === '5224210101');
+  check('携带 token 可获取当前用户', me.status === 200 && me.body.data.user.studentId === '52242101001');
+  check('种子用户带身份字段（identity / identityLabel）', me.body.data.user.identity === 'student' && me.body.data.user.identityLabel === '学生', me.body.data.user);
 
-  const reg = await api('POST', '/api/auth/register', { body: { username: '测试同学', studentId: '5224219999' } });
-  check('新用户注册成功并赠送 70 积分', reg.status === 200 && reg.body.data.user.points === 70 && reg.body.data.user.role === 'user' && reg.body.message.indexOf('70') !== -1, reg.body);
+  // 注册名额来自注册名单：先由管理员新增一条名单，再用它注册
+  const rosterSeed = await api('POST', '/api/admin/roster', {
+    token: tokenAdmin,
+    body: { name: '测试同学', code: '52242199999', kind: 'student', title: '学生', dept: '计算机学院' }
+  });
+  check('管理员可新增注册名单（student → role=user）', rosterSeed.status === 200 && rosterSeed.body.data.entry.role === 'user' && rosterSeed.body.data.entry.code === '52242199999', rosterSeed.body);
+
+  const reg = await api('POST', '/api/auth/register', { body: { username: '测试同学', studentId: '52242199999' } });
+  check('名单内新用户注册成功并赠送 70 积分',
+    reg.status === 200 && reg.body.data.user.points === 70 && reg.body.data.user.role === 'user' &&
+    reg.body.data.user.identity === 'student' && reg.body.data.user.identityLabel === '学生' &&
+    reg.body.message.indexOf('70') !== -1, reg.body);
   const tokenNew = reg.body.data.token;
   const newUser = reg.body.data.user;
 
-  const regDup = await api('POST', '/api/auth/register', { body: { username: '测试同学', studentId: '5224219999' } });
+  const regDup = await api('POST', '/api/auth/register', { body: { username: '测试同学', studentId: '52242199999' } });
   check('重复学号注册返回 409', regDup.status === 409, regDup.status);
 
   const regBad = await api('POST', '/api/auth/register', { body: { username: '张三', studentId: 'abc' } });
   check('非法学号注册返回 400', regBad.status === 400, regBad.status);
+  const regBadShort = await api('POST', '/api/auth/register', { body: { username: '张三', studentId: '12345' } });
+  check('学号 / 工号非 11 位被拒（400，提示 11 位）', regBadShort.status === 400 && regBadShort.body.code === 'INVALID_STUDENT_ID' && regBadShort.body.message.indexOf('11 位') !== -1, regBadShort.body);
+  const regBadLong = await api('POST', '/api/auth/register', { body: { username: '张三', studentId: '123456789012' } });
+  check('学号 / 工号 12 位被拒（400）', regBadLong.status === 400 && regBadLong.body.code === 'INVALID_STUDENT_ID', regBadLong.body);
 
   console.log('\n=== 3. 普通用户越权防护 ===');
   const postOther = await api('POST', '/api/items', {
@@ -173,13 +188,13 @@ async function run() {
   const bannedMe = await api('GET', '/api/auth/me', { token: tokenNew });
   check('被封禁用户的旧 token 立即失效（403）', bannedMe.status === 403 && bannedMe.body.code === 'ACCOUNT_BANNED', bannedMe.status + '/' + (bannedMe.body && bannedMe.body.code));
 
-  const bannedLogin = await api('POST', '/api/auth/login', { body: { username: '测试同学', password: '5224219999' } });
+  const bannedLogin = await api('POST', '/api/auth/login', { body: { username: '测试同学', password: '52242199999' } });
   check('被封禁用户不能登录（403）', bannedLogin.status === 403, bannedLogin.status);
 
   const adminUnban = await api('PATCH', '/api/admin/users/' + newUser.id, { token: tokenAdmin, body: { status: 'active' } });
   check('管理员解封成功', adminUnban.status === 200 && adminUnban.body.data.user.status === 'active');
 
-  const reLogin = await api('POST', '/api/auth/login', { body: { username: '测试同学', password: '5224219999' } });
+  const reLogin = await api('POST', '/api/auth/login', { body: { username: '测试同学', password: '52242199999' } });
   check('解封后可重新登录', reLogin.status === 200);
   const tokenNew2 = reLogin.body.data.token;
 
@@ -412,6 +427,532 @@ async function run() {
   check('超管删除普通用户成功', delOk.status === 200, delOk.body);
   const delAfter = await api('GET', '/api/auth/me', { token: tokenNew2 });
   check('被删除用户的 token 立即失效', delAfter.status === 401, delAfter.status);
+
+  console.log('\n=== 13. 注册名单与身份角色 ===');
+  const rosterByUser = await api('GET', '/api/admin/roster', { token: tokenUser });
+  check('普通用户访问注册名单返回 403', rosterByUser.status === 403, rosterByUser.status);
+
+  const rosterAll = await api('GET', '/api/admin/roster', { token: tokenAdmin });
+  check('管理员可查看注册名单（带统计）',
+    rosterAll.status === 200 && rosterAll.body.data.roster.length >= 14 &&
+    rosterAll.body.data.stats.total >= 14 && rosterAll.body.data.stats.used >= 3 &&
+    rosterAll.body.data.stats.unused === rosterAll.body.data.stats.total - rosterAll.body.data.stats.used,
+    rosterAll.body.data && rosterAll.body.data.stats);
+  check('名单条目为 camelCase 且不含敏感字段',
+    rosterAll.body.data.roster.every((r) => 'kindLabel' in r && 'usedBy' in r && 'createdAt' in r && !('password' in r) && /^\d{11}$/.test(r.code)));
+  check('名单覆盖三类身份（学生 / 校园员工 / 职能部门）',
+    ['student', 'staff', 'admin'].every((k) => rosterAll.body.data.roster.some((r) => r.kind === k)));
+  const rosterLijie = rosterAll.body.data.roster.filter((r) => r.code === '20260000001')[0];
+  check('种子名单：李婕为超级管理员且已标记 usedBy', !!rosterLijie && rosterLijie.role === 'superadmin' && rosterLijie.usedBy === 'u-lijie' && !!rosterLijie.usedAt, rosterLijie);
+  const rosterJia = rosterAll.body.data.roster.filter((r) => r.code === '20260000002')[0];
+  check('预设未注册学生仍在名单中（周予安）', !!rosterJia && rosterJia.usedBy === null && rosterJia.kind === 'student', rosterJia);
+
+  const rosterStaffList = await api('GET', '/api/admin/roster?kind=staff', { token: tokenAdmin });
+  check('名单可按身份类别筛选（校园员工）',
+    rosterStaffList.status === 200 && rosterStaffList.body.data.total >= 3 && rosterStaffList.body.data.roster.every((r) => r.kind === 'staff'),
+    rosterStaffList.body.data && rosterStaffList.body.data.total);
+  const rosterUnusedList = await api('GET', '/api/admin/roster?status=unused', { token: tokenAdmin });
+  check('名单可按未注册状态筛选',
+    rosterUnusedList.status === 200 && rosterUnusedList.body.data.roster.length >= 1 && rosterUnusedList.body.data.roster.every((r) => !r.usedBy));
+  const rosterSearch = await api('GET', '/api/admin/roster?q=' + encodeURIComponent('王大力'), { token: tokenAdmin });
+  check('名单支持关键词搜索（姓名 / 编码 / 部门）',
+    rosterSearch.status === 200 && rosterSearch.body.data.total === 1 && rosterSearch.body.data.roster[0].code === '86000000001',
+    rosterSearch.body.data && rosterSearch.body.data.total);
+
+  // 未列入名单 / 姓名与学号不匹配
+  const regStranger = await api('POST', '/api/auth/register', { body: { username: '未入册同学', studentId: '20261234567' } });
+  check('未列入名单被拒（400 NOT_IN_ROSTER，提示联系辅导员）',
+    regStranger.status === 400 && regStranger.body.code === 'NOT_IN_ROSTER' && regStranger.body.message.indexOf('联系辅导员') !== -1,
+    regStranger.body);
+  const regMismatch = await api('POST', '/api/auth/register', { body: { username: '周予安', studentId: '20260000009' } });
+  check('姓名与学号不匹配被拒（400 NOT_IN_ROSTER）',
+    regMismatch.status === 400 && regMismatch.body.code === 'NOT_IN_ROSTER', regMismatch.body);
+  const regBorrow = await api('POST', '/api/auth/register', { body: { username: '周予安', studentId: '20260000003' } });
+  check('借用他人学号注册被拒（400 NOT_IN_ROSTER）',
+    regBorrow.status === 400 && regBorrow.body.code === 'NOT_IN_ROSTER', regBorrow.body);
+
+  // 名单内学生注册
+  const regZhou = await api('POST', '/api/auth/register', { body: { username: '周予安', studentId: '20260000002' } });
+  check('名单内学生注册成功：role=user / identity=student / identityLabel=学生 / 赠送 70 积分',
+    regZhou.status === 200 && regZhou.body.data.user.role === 'user' &&
+    regZhou.body.data.user.identity === 'student' && regZhou.body.data.user.identityLabel === '学生' &&
+    regZhou.body.data.user.points === 70 && regZhou.body.message.indexOf('70') !== -1,
+    regZhou.body && regZhou.body.data && regZhou.body.data.user);
+  const zhouLedger = await api('GET', '/api/users/me/ledger', { token: regZhou.body.data.token });
+  check('注册赠送流水标题保持「新同学报到礼」',
+    zhouLedger.status === 200 && zhouLedger.body.data.ledger.some((l) => l.title === '新同学报到礼' && l.delta === 70), zhouLedger.body);
+
+  const rosterAfterZhou = await api('GET', '/api/admin/roster?q=' + encodeURIComponent('周予安'), { token: tokenAdmin });
+  const zhouEntry = rosterAfterZhou.body.data.roster[0];
+  check('注册成功后名单行写入 usedBy / usedAt',
+    !!zhouEntry && zhouEntry.usedBy === regZhou.body.data.user.id && !!zhouEntry.usedAt, zhouEntry);
+
+  const regZhouAgain = await api('POST', '/api/auth/register', { body: { username: '周予安', studentId: '20260000002' } });
+  check('同一名单重复注册返回 409',
+    regZhouAgain.status === 409 && regZhouAgain.body.code === 'ALREADY_EXISTS', regZhouAgain.body);
+
+  // 名单内校园员工（使用工号）
+  const regStaff = await api('POST', '/api/auth/register', { body: { username: '王大力', studentId: '86000000001' } });
+  check('名单内员工注册成功：identity=staff / identityLabel=快递员 / role=user',
+    regStaff.status === 200 && regStaff.body.data.user.identity === 'staff' &&
+    regStaff.body.data.user.identityLabel === '快递员' && regStaff.body.data.user.role === 'user',
+    regStaff.body && regStaff.body.data && regStaff.body.data.user);
+  const loginStaff = await api('POST', '/api/auth/login', { body: { username: '王大力', password: '86000000001' } });
+  check('员工可用姓名 + 工号登录', loginStaff.status === 200 && loginStaff.body.data.user.identity === 'staff', loginStaff.body);
+  const loginStaffByCode = await api('POST', '/api/auth/login', { body: { username: '86000000001', password: '86000000001' } });
+  check('员工可用工号登录', loginStaffByCode.status === 200 && loginStaffByCode.body.data.user.identityLabel === '快递员');
+
+  // 改名需管理员审批：提交申请后不立即生效，管理员通过后同步 users / items / roster
+  const staffItem = await api('POST', '/api/items', { token: regStaff.body.data.token, body: { type: 'idle', category: '生活好物', title: '员工发布的闲置测试', desc: '用于验证改名后发布者展示名是否同步', place: '快递站', price: 20, deduct: 0.5 } });
+  check('员工发布闲置成功（用于后续改名同步校验）', staffItem.status === 200 && staffItem.body.data.item.owner === '王大力', staffItem.body);
+  const staffItemId = staffItem.body.data.item.id;
+  const renameSubmit = await api('PATCH', '/api/users/me', { token: regStaff.body.data.token, body: { username: '王大力改', reason: '登记姓名有误' } });
+  check('提交改名申请返回待审核（不直接改名，提示等待管理员审核）',
+    renameSubmit.status === 200 && renameSubmit.body.data.pending === true &&
+    renameSubmit.body.data.request.status === 'pending' && renameSubmit.body.data.request.newName === '王大力改' &&
+    renameSubmit.body.message.indexOf('等待管理员审核') !== -1, renameSubmit.body);
+  const staffNotYet = await api('GET', '/api/auth/me', { token: regStaff.body.data.token });
+  check('待审核期间姓名仍为原名', staffNotYet.status === 200 && staffNotYet.body.data.user.username === '王大力', staffNotYet.body);
+  const meRenames = await api('GET', '/api/users/me', { token: regStaff.body.data.token });
+  check('/api/users/me 返回我的改名申请记录（待审核）',
+    Array.isArray(meRenames.body.data.renameRequests) && meRenames.body.data.renameRequests.length === 1 &&
+    meRenames.body.data.renameRequests[0].status === 'pending' && meRenames.body.data.renameRequests[0].statusLabel === '待审核', meRenames.body && meRenames.body.data && meRenames.body.data.renameRequests);
+  const loginBeforeApprove = await api('POST', '/api/auth/login', { body: { username: '王大力改', password: '86000000001' } });
+  check('管理员通过前新姓名不能登录（401）', loginBeforeApprove.status === 401 && loginBeforeApprove.body.code === 'BAD_CREDENTIALS', loginBeforeApprove.body);
+  const renamePendingDup = await api('PATCH', '/api/users/me', { token: regStaff.body.data.token, body: { username: '王大力二改' } });
+  check('已有待审核申请时再次提交返回 409 PENDING_RENAME_EXISTS',
+    renamePendingDup.status === 409 && renamePendingDup.body.code === 'PENDING_RENAME_EXISTS', renamePendingDup.body);
+  const renameSame = await api('PATCH', '/api/users/me', { token: regZhou.body.data.token, body: { username: '周予安' } });
+  check('改成当前相同姓名返回 400 SAME_USERNAME', renameSame.status === 400 && renameSame.body.code === 'SAME_USERNAME', renameSame.body);
+  const renameConflict = await api('PATCH', '/api/users/me', { token: regStaff.body.data.token, body: { username: '周予安' } });
+  check('改名为名单内他人姓名返回 409 DUPLICATE_ROSTER_NAME',
+    renameConflict.status === 409 && renameConflict.body.code === 'DUPLICATE_ROSTER_NAME' &&
+    renameConflict.body.message.indexOf('冲突') !== -1, renameConflict.body);
+  const userRenames = await api('GET', '/api/admin/renames', { token: regStaff.body.data.token });
+  check('普通用户不能访问管理员改名审批接口（403）', userRenames.status === 403 && userRenames.body.code === 'FORBIDDEN', userRenames.body);
+  const adminRenames = await api('GET', '/api/admin/renames?status=pending', { token: tokenAdmin });
+  const pendingRename = (adminRenames.body.data && adminRenames.body.data.renames || []).filter((r) => r.newName === '王大力改')[0];
+  check('管理员可查看待审核改名申请（含申请人学号工号与身份）',
+    adminRenames.status === 200 && !!pendingRename && pendingRename.username === '王大力' &&
+    pendingRename.studentId === '86000000001' && pendingRename.oldName === '王大力' && pendingRename.reason === '登记姓名有误' &&
+    typeof adminRenames.body.data.pending === 'number' && adminRenames.body.data.pending >= 1,
+    adminRenames.body && adminRenames.body.data);
+  const adminStatsRenames = await api('GET', '/api/admin/stats', { token: tokenAdmin });
+  check('运营统计包含待审核改名数量', adminStatsRenames.status === 200 && !!adminStatsRenames.body.data.stats.renames && adminStatsRenames.body.data.stats.renames.pending >= 1, adminStatsRenames.body && adminStatsRenames.body.data && adminStatsRenames.body.data.stats);
+  const approveRename = await api('PATCH', '/api/admin/renames/' + encodeURIComponent(pendingRename ? pendingRename.id : 'RN-missing'), { token: tokenAdmin, body: { action: 'approve' } });
+  check('管理员通过改名申请（200）', approveRename.status === 200 && approveRename.body.data.request.status === 'approved' && approveRename.body.data.user.username === '王大力改', approveRename.body);
+  const rosterRenamed = await api('GET', '/api/admin/roster?kind=staff', { token: tokenAdmin });
+  const renamedRow = rosterRenamed.body.data.roster.filter((r) => r.code === '86000000001')[0];
+  check('改名通过后绑定的名单行 name 同步更新为「王大力改」',
+    !!renamedRow && renamedRow.name === '王大力改' && renamedRow.usedBy === regStaff.body.data.user.id, renamedRow);
+  const renamedItem = await api('GET', '/api/items/' + encodeURIComponent(staffItemId));
+  check('改名通过后已发布条目的发布者展示名同步更新为「王大力改」',
+    renamedItem.status === 200 && renamedItem.body.data.item.owner === '王大力改', renamedItem.body && renamedItem.body.data && renamedItem.body.data.item);
+  const loginRenamed = await api('POST', '/api/auth/login', { body: { username: '王大力改', password: '86000000001' } });
+  check('改名通过后可用新姓名 + 工号登录（200）',
+    loginRenamed.status === 200 && loginRenamed.body.data.user.username === '王大力改' && loginRenamed.body.data.user.identity === 'staff',
+    loginRenamed.body);
+  const loginRenamedByCode = await api('POST', '/api/auth/login', { body: { username: '86000000001', password: '86000000001' } });
+  check('改名通过后仍可用工号登录（200）', loginRenamedByCode.status === 200 && loginRenamedByCode.body.data.user.username === '王大力改', loginRenamedByCode.status);
+  const loginOldName = await api('POST', '/api/auth/login', { body: { username: '王大力', password: '86000000001' } });
+  check('改名通过后旧姓名登录失败（401）', loginOldName.status === 401 && loginOldName.body.code === 'BAD_CREDENTIALS', loginOldName.body);
+  const approveAgain = await api('PATCH', '/api/admin/renames/' + encodeURIComponent(pendingRename ? pendingRename.id : 'RN-missing'), { token: tokenAdmin, body: { action: 'approve' } });
+  check('已处理的改名申请不能重复审核（409 RENAME_NOT_PENDING）', approveAgain.status === 409 && approveAgain.body.code === 'RENAME_NOT_PENDING', approveAgain.body);
+  const staffMsgsAfterApprove = await api('GET', '/api/users/me/messages', { token: regStaff.body.data.token });
+  check('改名通过后申请人收到站内通知',
+    (staffMsgsAfterApprove.body.data.messages || []).some((m) => m.title === '改名申请已通过' && m.body.indexOf('王大力改') !== -1), staffMsgsAfterApprove.body);
+
+  // 拒绝流程：填写备注 → 申请被拒 → 姓名不变 → 可重新提交
+  const renameSubmit2 = await api('PATCH', '/api/users/me', { token: regStaff.body.data.token, body: { username: '王大力再改', reason: '想换个名字' } });
+  check('通过后可再次提交新的改名申请', renameSubmit2.status === 200 && renameSubmit2.body.data.request.status === 'pending', renameSubmit2.body);
+  const renameId2 = renameSubmit2.body.data.request.id;
+  const badAction = await api('PATCH', '/api/admin/renames/' + encodeURIComponent(renameId2), { token: tokenAdmin, body: { action: 'whatever' } });
+  check('审核动作不合法返回 400 INVALID_ACTION', badAction.status === 400 && badAction.body.code === 'INVALID_ACTION', badAction.body);
+  const rejectRename = await api('PATCH', '/api/admin/renames/' + encodeURIComponent(renameId2), { token: tokenAdmin, body: { action: 'reject', note: '新姓名需与证件一致' } });
+  check('管理员拒绝改名申请（200，记录拒绝原因）',
+    rejectRename.status === 200 && rejectRename.body.data.request.status === 'rejected' && rejectRename.body.data.request.reviewNote === '新姓名需与证件一致', rejectRename.body);
+  const staffAfterReject = await api('GET', '/api/auth/me', { token: regStaff.body.data.token });
+  check('申请被拒后姓名保持「王大力改」不变', staffAfterReject.status === 200 && staffAfterReject.body.data.user.username === '王大力改', staffAfterReject.body);
+  const staffMsgsAfterReject = await api('GET', '/api/users/me/messages', { token: regStaff.body.data.token });
+  check('改名被拒后收到含原因的通知',
+    (staffMsgsAfterReject.body.data.messages || []).some((m) => m.title === '改名申请未通过' && m.body.indexOf('新姓名需与证件一致') !== -1), staffMsgsAfterReject.body);
+
+  // 审核时二次冲突校验：申请提交后名单新增了同名人员 → 通过时被拒（409），避免绕过名单唯一性
+  const renameSubmit3 = await api('PATCH', '/api/users/me', { token: regStaff.body.data.token, body: { username: '王大力终改' } });
+  const renameId3 = renameSubmit3.body.data.request.id;
+  const addRosterConflict = await api('POST', '/api/admin/roster', { token: tokenAdmin, body: { name: '王大力终改', code: '86000000999', kind: 'staff', title: '快递员', dept: '后勤集团' } });
+  check('管理员新增同名名单条目成功（用于冲突测试）', addRosterConflict.status === 200, addRosterConflict.body);
+  const approveConflict = await api('PATCH', '/api/admin/renames/' + encodeURIComponent(renameId3), { token: tokenAdmin, body: { action: 'approve' } });
+  check('审核通过时若与名单他人重名返回 409 DUPLICATE_ROSTER_NAME',
+    approveConflict.status === 409 && approveConflict.body.code === 'DUPLICATE_ROSTER_NAME', approveConflict.body);
+  const staffStill = await api('GET', '/api/auth/me', { token: regStaff.body.data.token });
+  check('审核冲突被拒后原姓名保持不变且申请仍为待审核',
+    staffStill.status === 200 && staffStill.body.data.user.username === '王大力改' &&
+    (await api('GET', '/api/users/me', { token: regStaff.body.data.token })).body.data.renameRequests.filter((r) => r.id === renameId3)[0].status === 'pending', staffStill.body);
+  const rejectConflict = await api('PATCH', '/api/admin/renames/' + encodeURIComponent(renameId3), { token: tokenAdmin, body: { action: 'reject', note: '姓名与新增名单冲突，请更换' } });
+  check('冲突申请可由管理员拒绝', rejectConflict.status === 200 && rejectConflict.body.data.request.status === 'rejected', rejectConflict.body);
+  const loginWrongCode = await api('POST', '/api/auth/login', { body: { username: '周予安', password: '20260009999' } });
+  check('登录时姓名 + 错误密码被拒（401）', loginWrongCode.status === 401, loginWrongCode.status);
+
+  // 名单内职能部门 / 管理员
+  const regDept = await api('POST', '/api/auth/register', { body: { username: '张明', studentId: '91000000001' } });
+  check('名单内职能部门注册后 role=admin / identity=admin / identityLabel=辅导员',
+    regDept.status === 200 && regDept.body.data.user.role === 'admin' &&
+    regDept.body.data.user.identity === 'admin' && regDept.body.data.user.identityLabel === '辅导员',
+    regDept.body && regDept.body.data && regDept.body.data.user);
+  const zhangStats = await api('GET', '/api/admin/stats', { token: regDept.body.data.token });
+  check('注册为管理员后可访问 /api/admin/stats（含名单统计）',
+    zhangStats.status === 200 && !!zhangStats.body.data.stats.roster &&
+    typeof zhangStats.body.data.stats.roster.used === 'number', zhangStats.body);
+
+  // 管理员后台维护名单
+  const addRosterNew = await api('POST', '/api/admin/roster', {
+    token: tokenAdmin, body: { name: '测试同学二', code: '52242199998', kind: 'student', title: '学生', dept: '计算机学院' }
+  });
+  check('管理员新增名单成功（student → role=user，未注册）',
+    addRosterNew.status === 200 && addRosterNew.body.data.entry.role === 'user' && addRosterNew.body.data.entry.usedBy === null,
+    addRosterNew.body);
+  const regRosterNew = await api('POST', '/api/auth/register', { body: { username: '测试同学二', studentId: '52242199998' } });
+  check('后台新增的名单可完成注册', regRosterNew.status === 200 && regRosterNew.body.data.user.studentId === '52242199998', regRosterNew.body);
+
+  const addAdminByAdmin = await api('POST', '/api/admin/roster', {
+    token: tokenAdmin, body: { name: '李教务', code: '91000000009', kind: 'admin', title: '教务员', dept: '教务处' }
+  });
+  check('普通管理员不能新增管理员名单（403 FORBIDDEN）',
+    addAdminByAdmin.status === 403 && addAdminByAdmin.body.code === 'FORBIDDEN' &&
+    addAdminByAdmin.body.message.indexOf('超级管理员') !== -1, addAdminByAdmin.body);
+  const addRosterAdmin = await api('POST', '/api/admin/roster', {
+    token: tokenSuper, body: { name: '李教务', code: '91000000009', kind: 'admin', title: '教务员', dept: '教务处' }
+  });
+  check('超级管理员可新增职能部门名单：role=admin 且带 kindLabel',
+    addRosterAdmin.status === 200 && addRosterAdmin.body.data.entry.role === 'admin' && addRosterAdmin.body.data.entry.kindLabel === '教职工 / 职能部门',
+    addRosterAdmin.body);
+  const addDupCode = await api('POST', '/api/admin/roster', {
+    token: tokenAdmin, body: { name: '另一姓名', code: '91000000009', kind: 'student', title: '学生', dept: '' }
+  });
+  check('新增名单重复学号 / 工号返回 409',
+    addDupCode.status === 409 && addDupCode.body.code === 'ALREADY_EXISTS' && addDupCode.body.message.indexOf('学号 / 工号') !== -1, addDupCode.body);
+  const addDupName = await api('POST', '/api/admin/roster', {
+    token: tokenAdmin, body: { name: '李教务', code: '91000000010', kind: 'student', title: '学生', dept: '' }
+  });
+  check('新增名单重复姓名返回 409',
+    addDupName.status === 409 && addDupName.body.code === 'ALREADY_EXISTS' && addDupName.body.message.indexOf('姓名') !== -1, addDupName.body);
+  const addBadCode = await api('POST', '/api/admin/roster', { token: tokenAdmin, body: { name: '名单非法编码', code: '12345', kind: 'student' } });
+  check('新增名单编码非 11 位返回 400', addBadCode.status === 400 && addBadCode.body.code === 'INVALID_STUDENT_ID', addBadCode.body);
+  const addBadKind = await api('POST', '/api/admin/roster', { token: tokenAdmin, body: { name: '名单非法类别', code: '91000000011', kind: 'guest' } });
+  check('新增名单身份类别不合法返回 400', addBadKind.status === 400 && addBadKind.body.code === 'INVALID_KIND', addBadKind.body);
+  const addNoTitle = await api('POST', '/api/admin/roster', { token: tokenAdmin, body: { name: '默认身份同学', code: '91000000012', kind: 'staff' } });
+  check('新增名单缺省具体身份时按类别补齐',
+    addNoTitle.status === 200 && addNoTitle.body.data.entry.title === '校园员工', addNoTitle.body);
+
+  // 身份类别与账号角色分开选择
+  const addStudentAdminByAdmin = await api('POST', '/api/admin/roster', {
+    token: tokenAdmin, body: { name: '学生干部小陈', code: '20260000021', kind: 'student', role: 'admin', title: '学生', dept: '计算机学院' }
+  });
+  check('普通管理员显式指定 role=admin 也被拒（403）',
+    addStudentAdminByAdmin.status === 403 && addStudentAdminByAdmin.body.code === 'FORBIDDEN', addStudentAdminByAdmin.body);
+  const addStudentAsAdmin = await api('POST', '/api/admin/roster', {
+    token: tokenSuper, body: { name: '学生干部小陈', code: '20260000021', kind: 'student', role: 'admin', title: '学生', dept: '计算机学院' }
+  });
+  check('超管可将学生身份单独指定为管理员（kind=student / role=admin）',
+    addStudentAsAdmin.status === 200 && addStudentAsAdmin.body.data.entry.kind === 'student' &&
+    addStudentAsAdmin.body.data.entry.role === 'admin',
+    addStudentAsAdmin.body);
+  const regStudentAdmin = await api('POST', '/api/auth/register', { body: { username: '学生干部小陈', studentId: '20260000021' } });
+  check('指定为管理员的学生注册后 role=admin 且可访问后台',
+    regStudentAdmin.status === 200 && regStudentAdmin.body.data.user.role === 'admin' &&
+    regStudentAdmin.body.data.user.identity === 'student', regStudentAdmin.body);
+  const addDeptAsUser = await api('POST', '/api/admin/roster', {
+    token: tokenAdmin, body: { name: '行政助理小周', code: '91000000021', kind: 'admin', role: 'user', title: '行政助理', dept: '后勤保障部' }
+  });
+  check('教职工 / 职能身份可单独指定为普通用户（kind=admin / role=user）',
+    addDeptAsUser.status === 200 && addDeptAsUser.body.data.entry.kind === 'admin' &&
+    addDeptAsUser.body.data.entry.role === 'user',
+    addDeptAsUser.body);
+  const addBadRole = await api('POST', '/api/admin/roster', {
+    token: tokenAdmin, body: { name: '越权角色', code: '91000000022', kind: 'admin', role: 'superadmin' }
+  });
+  check('新增名单不允许指定超级管理员（400 INVALID_ROLE）',
+    addBadRole.status === 400 && addBadRole.body.code === 'INVALID_ROLE', addBadRole.body);
+  const rosterAdminOnly = await api('GET', '/api/admin/roster?role=admin', { token: tokenAdmin });
+  check('名单可按账号角色筛选（管理员）',
+    rosterAdminOnly.status === 200 && rosterAdminOnly.body.data.total >= 1 &&
+    rosterAdminOnly.body.data.roster.every((r) => r.role === 'admin'),
+    rosterAdminOnly.body.data && rosterAdminOnly.body.data.total);
+  const rosterUserOnly = await api('GET', '/api/admin/roster?role=user', { token: tokenAdmin });
+  check('名单可按账号角色筛选（普通用户）',
+    rosterUserOnly.status === 200 && rosterUserOnly.body.data.total >= 1 &&
+    rosterUserOnly.body.data.roster.every((r) => r.role === 'user'));
+  const rosterBadRole = await api('GET', '/api/admin/roster?role=guest', { token: tokenAdmin });
+  check('名单角色筛选非法值返回 400', rosterBadRole.status === 400 && rosterBadRole.body.code === 'INVALID_ROLE', rosterBadRole.status);
+
+  // 用户管理按身份筛选（学生 / 校园员工 / 教职工·职能部门）
+  const usersStaff = await api('GET', '/api/admin/users?identity=staff', { token: tokenAdmin });
+  check('用户管理可按身份筛选校园员工',
+    usersStaff.status === 200 && usersStaff.body.data.total >= 1 &&
+    usersStaff.body.data.users.every((u) => u.identity === 'staff') &&
+    usersStaff.body.data.users.some((u) => u.studentId === '86000000001'),
+    usersStaff.body.data && usersStaff.body.data.total);
+  const usersStudent = await api('GET', '/api/admin/users?identity=student', { token: tokenAdmin });
+  check('用户管理可按身份筛选学生',
+    usersStudent.status === 200 && usersStudent.body.data.total >= 1 &&
+    usersStudent.body.data.users.every((u) => u.identity === 'student') &&
+    usersStudent.body.data.users.some((u) => u.studentId === '52242101001'),
+    usersStudent.body.data && usersStudent.body.data.total);
+  const usersAdminIdentity = await api('GET', '/api/admin/users?identity=admin', { token: tokenAdmin });
+  check('用户管理可按身份筛选教职工 / 职能部门',
+    usersAdminIdentity.status === 200 && usersAdminIdentity.body.data.total >= 1 &&
+    usersAdminIdentity.body.data.users.every((u) => u.identity === 'admin') &&
+    usersAdminIdentity.body.data.users.some((u) => u.studentId === '91000000001'),
+    usersAdminIdentity.body.data && usersAdminIdentity.body.data.total);
+  const usersIdentityRole = await api('GET', '/api/admin/users?identity=student&role=admin', { token: tokenAdmin });
+  check('用户管理支持身份 + 角色组合筛选',
+    usersIdentityRole.status === 200 &&
+    usersIdentityRole.body.data.users.every((u) => u.identity === 'student' && u.role === 'admin') &&
+    usersIdentityRole.body.data.users.some((u) => u.studentId === '20260000021'),
+    usersIdentityRole.body.data && usersIdentityRole.body.data.total);
+  const usersBadIdentity = await api('GET', '/api/admin/users?identity=guest', { token: tokenAdmin });
+  check('用户身份筛选非法值返回 400', usersBadIdentity.status === 400 && usersBadIdentity.body.code === 'INVALID_IDENTITY', usersBadIdentity.status);
+
+  // 删除名单
+  const delRosterOk = await api('DELETE', '/api/admin/roster/' + addRosterAdmin.body.data.entry.id, { token: tokenAdmin });
+  check('管理员可删除未注册名单', delRosterOk.status === 200 && delRosterOk.body.data.id === addRosterAdmin.body.data.entry.id, delRosterOk.body);
+  const delRosterUsed = await api('DELETE', '/api/admin/roster/' + zhouEntry.id, { token: tokenAdmin });
+  check('删除已注册名单返回 409 ROSTER_USED',
+    delRosterUsed.status === 409 && delRosterUsed.body.code === 'ROSTER_USED' && delRosterUsed.body.message.indexOf('封禁') !== -1, delRosterUsed.body);
+  const delRosterMissing = await api('DELETE', '/api/admin/roster/not-exist-id', { token: tokenAdmin });
+  check('删除不存在的名单返回 404', delRosterMissing.status === 404, delRosterMissing.status);
+
+  const rosterLogs = await api('GET', '/api/admin/logs?limit=100', { token: tokenSuper });
+  check('名单增删写入审计日志',
+    rosterLogs.status === 200 && rosterLogs.body.data.logs.some((l) => l.action === 'roster.add') && rosterLogs.body.data.logs.some((l) => l.action === 'roster.delete'),
+    rosterLogs.body.data && rosterLogs.body.data.logs.map((l) => l.action).filter((a) => a.indexOf('roster') === 0));
+
+  console.log('\n=== 14. 登录失败限流 ===');
+  let limitLastStatus = 0;
+  let limitLastBody = null;
+  for (let i = 0; i < 10; i += 1) {
+    const r = await api('POST', '/api/auth/login', { body: { username: '限流测试', password: 'wrong-password' } });
+    limitLastStatus = r.status;
+    limitLastBody = r.body;
+  }
+  check('连续 10 次错误登录均返回 401', limitLastStatus === 401 && limitLastBody && limitLastBody.code === 'BAD_CREDENTIALS', limitLastStatus + ' / ' + (limitLastBody && limitLastBody.code));
+  const blockedLogin = await api('POST', '/api/auth/login', { body: { username: '限流测试', password: 'wrong-password' } });
+  check('第 11 次登录返回 429 TOO_MANY_ATTEMPTS（提示 10 分钟）',
+    blockedLogin.status === 429 && blockedLogin.body.code === 'TOO_MANY_ATTEMPTS' && blockedLogin.body.message.indexOf('10 分钟') !== -1,
+    blockedLogin.body);
+  const adminAfterLimit = await api('POST', '/api/auth/login', { body: { username: '管理员', password: 'admin123456' } });
+  check('限流按账号隔离：其他账号登录仍返回 200',
+    adminAfterLimit.status === 200 && adminAfterLimit.body.data.user.role === 'admin', adminAfterLimit.status);
+
+  console.log('\n=== 15. 注册名单批量导入与用户列表名单统计 ===');
+  const importEmpty = await api('POST', '/api/admin/roster/import', { token: tokenAdmin, body: { rows: [] } });
+  check('批量导入空 rows 返回 400 INVALID_ROWS', importEmpty.status === 400 && importEmpty.body.code === 'INVALID_ROWS', importEmpty.body);
+  const importNotArray = await api('POST', '/api/admin/roster/import', { token: tokenAdmin, body: { rows: 'abc' } });
+  check('批量导入非数组返回 400 INVALID_ROWS', importNotArray.status === 400 && importNotArray.body.code === 'INVALID_ROWS', importNotArray.body);
+  const importTooMany = await api('POST', '/api/admin/roster/import', {
+    token: tokenAdmin,
+    body: { rows: Array.from({ length: 501 }, () => ({ name: '超量导入', code: '20260000999', kind: 'student' })) }
+  });
+  check('批量导入超过 500 行返回 400 INVALID_ROWS', importTooMany.status === 400 && importTooMany.body.code === 'INVALID_ROWS', importTooMany.status);
+  const importByUser = await api('POST', '/api/admin/roster/import', {
+    token: tokenUser, body: { rows: [{ name: '越权导入', code: '20260000901', kind: 'student' }] }
+  });
+  check('普通用户不能批量导入名单（403）', importByUser.status === 403, importByUser.status);
+
+  const importRes = await api('POST', '/api/admin/roster/import', {
+    token: tokenAdmin,
+    body: {
+      rows: [
+        { name: '导入同学甲', code: '20260000301', kind: 'student', dept: '计算机学院' },
+        { name: '导入同学乙', code: '20260000302', kind: 'student', title: '学生' },
+        { name: '导入同学丙', code: '20260000301', kind: 'student' },
+        { name: '导入同学丁', code: '12345', kind: 'student' },
+        { name: '李婕', code: '20260000303', kind: 'student' }
+      ]
+    }
+  });
+  const importCreated = importRes.body.data ? importRes.body.data.created : -1;
+  const importSkipped = importRes.body.data ? importRes.body.data.skipped : [];
+  check('批量导入：2 条合法成功、3 条跳过', importRes.status === 200 && importCreated === 2 && importSkipped.length === 3, importRes.body);
+  check('跳过明细含 1 起序号与原因（批内重复编码 / 非法编码 / 重复姓名）',
+    importSkipped[0] && importSkipped[0].index === 3 && importSkipped[0].reason.indexOf('学号 / 工号') !== -1 &&
+    importSkipped[1] && importSkipped[1].index === 4 && importSkipped[1].reason.indexOf('11 位') !== -1 &&
+    importSkipped[2] && importSkipped[2].index === 5 && importSkipped[2].reason.indexOf('姓名') !== -1, importSkipped);
+  check('批量导入返回 entries 与成功 / 跳过文案',
+    importRes.body.data.entries.length === 2 && importRes.body.message.indexOf('成功 2 条') !== -1 && importRes.body.message.indexOf('跳过 3 条') !== -1,
+    importRes.body.message);
+  check('批量导入条目按规则绑定角色（学生 → user）且缺省具体身份补齐',
+    importRes.body.data.entries.every((e) => e.role === 'user' && e.kind === 'student' && e.title === '学生'),
+    importRes.body.data.entries);
+  const regImported = await api('POST', '/api/auth/register', { body: { username: '导入同学甲', studentId: '20260000301' } });
+  check('批量导入的名额可完成注册', regImported.status === 200 && regImported.body.data.user.identity === 'student', regImported.body);
+
+  const importAdminByAdmin = await api('POST', '/api/admin/roster/import', {
+    token: tokenAdmin,
+    body: {
+      rows: [
+        { name: '导入老师甲', code: '91000000301', kind: 'admin', dept: '教务处' },
+        { name: '导入员工乙', code: '86000000302', kind: 'staff', title: '保洁员' }
+      ]
+    }
+  });
+  check('普通管理员导入含管理员行：管理员行跳过、普通行成功',
+    importAdminByAdmin.status === 200 && importAdminByAdmin.body.data.created === 1 &&
+    importAdminByAdmin.body.data.entries[0].code === '86000000302' && importAdminByAdmin.body.data.entries[0].role === 'user' &&
+    importAdminByAdmin.body.data.skipped.length === 1 && importAdminByAdmin.body.data.skipped[0].index === 1 &&
+    importAdminByAdmin.body.data.skipped[0].reason.indexOf('超级管理员') !== -1, importAdminByAdmin.body);
+
+  const importAdminBySuper = await api('POST', '/api/admin/roster/import', {
+    token: tokenSuper,
+    body: {
+      rows: [
+        { name: '导入老师甲', code: '91000000301', kind: 'admin', title: '教务员', dept: '教务处' },
+        { name: '导入学生干部', code: '20260000303', kind: 'student', role: 'admin', title: '学生' }
+      ]
+    }
+  });
+  check('超级管理员可批量导入管理员名单（kind=admin 默认 + 显式 role=admin）',
+    importAdminBySuper.status === 200 && importAdminBySuper.body.data.created === 2 &&
+    importAdminBySuper.body.data.skipped.length === 0 && importAdminBySuper.body.data.entries.every((e) => e.role === 'admin'),
+    importAdminBySuper.body);
+
+  const importDupName = await api('POST', '/api/admin/roster/import', {
+    token: tokenAdmin,
+    body: {
+      rows: [
+        { name: '重名测试甲', code: '20260000311', kind: 'student' },
+        { name: '重名测试甲', code: '20260000312', kind: 'student' }
+      ]
+    }
+  });
+  check('批量导入重复姓名行被跳过（批内重复）',
+    importDupName.status === 200 && importDupName.body.data.created === 1 &&
+    importDupName.body.data.skipped.length === 1 && importDupName.body.data.skipped[0].index === 2 &&
+    importDupName.body.data.skipped[0].reason.indexOf('姓名') !== -1, importDupName.body);
+
+  const importLogs = await api('GET', '/api/admin/logs?limit=200', { token: tokenSuper });
+  check('批量导入写入审计日志 roster.import',
+    importLogs.status === 200 && importLogs.body.data.logs.some((l) => l.action === 'roster.import'), importLogs.status);
+
+  const usersWithRoster = await api('GET', '/api/admin/users?limit=5', { token: tokenAdmin });
+  check('用户列表返回注册名单统计 roster（total / used / unused）',
+    usersWithRoster.status === 200 && !!usersWithRoster.body.data.roster &&
+    typeof usersWithRoster.body.data.roster.total === 'number' &&
+    usersWithRoster.body.data.roster.used + usersWithRoster.body.data.roster.unused === usersWithRoster.body.data.roster.total,
+    usersWithRoster.body.data && usersWithRoster.body.data.roster);
+
+  console.log('\n=== 16. 个人中心：修改密码与消息已读 ===');
+  const pwdBadOld = await api('POST', '/api/users/me/password', {
+    token: regZhou.body.data.token, body: { oldPassword: 'wrong-old', newPassword: 'zhou-new-pass' }
+  });
+  check('原密码错误返回 400 BAD_PASSWORD', pwdBadOld.status === 400 && pwdBadOld.body.code === 'BAD_PASSWORD', pwdBadOld.body);
+  const pwdShort = await api('POST', '/api/users/me/password', {
+    token: regZhou.body.data.token, body: { oldPassword: '20260000002', newPassword: '123' }
+  });
+  check('新密码过短返回 400 INVALID_PASSWORD', pwdShort.status === 400 && pwdShort.body.code === 'INVALID_PASSWORD', pwdShort.body);
+  const pwdChange = await api('POST', '/api/users/me/password', {
+    token: regZhou.body.data.token, body: { oldPassword: '20260000002', newPassword: 'zhou-new-pass' }
+  });
+  check('修改密码成功（200 密码已修改）', pwdChange.status === 200 && pwdChange.body.message.indexOf('密码已修改') !== -1, pwdChange.body);
+  const loginOldPwd = await api('POST', '/api/auth/login', { body: { username: '周予安', password: '20260000002' } });
+  check('修改后旧密码登录失败（401）', loginOldPwd.status === 401, loginOldPwd.status);
+  const loginNewPwd = await api('POST', '/api/auth/login', { body: { username: '周予安', password: 'zhou-new-pass' } });
+  check('修改后新密码登录成功（200）', loginNewPwd.status === 200 && loginNewPwd.body.data.user.username === '周予安', loginNewPwd.status);
+
+  const linMsgs = await api('GET', '/api/users/me/messages', { token: tokenUser });
+  const linMsg = (linMsgs.body.data.messages || []).filter((m) => !m.read)[0] || (linMsgs.body.data.messages || [])[0] || null;
+  check('用户消息列表含反馈回复通知', !!linMsg && linMsg.title === '反馈回复通知', linMsgs.body && linMsgs.body.data && linMsgs.body.data.messages);
+  const msgId = linMsg ? linMsg.id : 'M-not-exist';
+  const readOwnMsg = await api('POST', '/api/users/me/messages/' + msgId + '/read', { token: tokenUser });
+  check('本人可将消息标为已读（200）', readOwnMsg.status === 200, readOwnMsg.status);
+  const readOtherMsg = await api('POST', '/api/users/me/messages/' + msgId + '/read', { token: regZhou.body.data.token });
+  check('不能把他人的消息标为已读（404）', readOtherMsg.status === 404, readOtherMsg.status);
+
+  console.log('\n=== 17. 匿名发布：前台隐藏真实发布者、后台可见 ===');
+  const zhouToken = regZhou.body.data.token;
+  const zhouId = regZhou.body.data.user.id;
+  const anonItem = await api('POST', '/api/items', {
+    token: zhouToken,
+    body: { type: 'idle', category: '教材书籍', title: '匿名上架的旧教材', desc: '不想让同学知道是谁在卖这本旧书', place: '图书馆', price: 25, deduct: 0.5, anonymous: true }
+  });
+  check('匿名发布成功：本人返回真实发布者并标记 anonymous=true',
+    anonItem.status === 200 && anonItem.body.data.item.anonymous === true &&
+    anonItem.body.data.item.owner === '周予安' && anonItem.body.data.item.ownerId === zhouId, anonItem.body);
+  const anonId = anonItem.body.data.item.id;
+  const guestAnonDetail = await api('GET', '/api/items/' + encodeURIComponent(anonId));
+  check('游客查看匿名条目：显示「匿名同学」，不泄露 ownerId 与真实姓名',
+    guestAnonDetail.status === 200 && guestAnonDetail.body.data.item.anonymous === true &&
+    guestAnonDetail.body.data.item.owner === '匿名同学' && guestAnonDetail.body.data.item.ownerId === null &&
+    JSON.stringify(guestAnonDetail.body).indexOf('周予安') === -1, guestAnonDetail.body);
+  const otherAnonDetail = await api('GET', '/api/items/' + encodeURIComponent(anonId), { token: tokenUser });
+  check('其他登录用户查看匿名条目同样看不到真实发布者',
+    otherAnonDetail.status === 200 && otherAnonDetail.body.data.item.owner === '匿名同学' &&
+    otherAnonDetail.body.data.item.ownerId === null, otherAnonDetail.body && otherAnonDetail.body.data && otherAnonDetail.body.data.item);
+  const ownerAnonDetail = await api('GET', '/api/items/' + encodeURIComponent(anonId), { token: zhouToken });
+  check('发布者本人查看自己的匿名条目可见真实信息（便于管理）',
+    ownerAnonDetail.status === 200 && ownerAnonDetail.body.data.item.owner === '周予安' &&
+    ownerAnonDetail.body.data.item.ownerId === zhouId && ownerAnonDetail.body.data.item.anonymous === true, ownerAnonDetail.body && ownerAnonDetail.body.data && ownerAnonDetail.body.data.item);
+  const adminAnonDetail = await api('GET', '/api/items/' + encodeURIComponent(anonId), { token: tokenAdmin });
+  check('管理员查看匿名条目可见真实发布者',
+    adminAnonDetail.status === 200 && adminAnonDetail.body.data.item.owner === '周予安' &&
+    adminAnonDetail.body.data.item.ownerId === zhouId, adminAnonDetail.body && adminAnonDetail.body.data && adminAnonDetail.body.data.item);
+  const publicList = await api('GET', '/api/items?limit=200');
+  const publicAnon = (publicList.body.data.items || []).filter((x) => x.id === anonId)[0];
+  check('公开列表中的匿名条目隐藏真实发布者',
+    !!publicAnon && publicAnon.owner === '匿名同学' && publicAnon.ownerId === null && publicAnon.anonymous === true,
+    publicAnon);
+  const searchRealName = await api('GET', '/api/items?q=' + encodeURIComponent('周予安') + '&limit=200');
+  check('公开搜索不能按真实姓名反查匿名条目',
+    searchRealName.status === 200 && !(searchRealName.body.data.items || []).some((x) => x.id === anonId), searchRealName.body && searchRealName.body.data && searchRealName.body.data.items.map((x) => x.id));
+  const searchPlace = await api('GET', '/api/items?q=' + encodeURIComponent('不想让同学知道') + '&limit=200');
+  check('公开搜索仍可按标题 / 描述命中匿名条目（且隐藏发布者）',
+    searchPlace.status === 200 && (searchPlace.body.data.items || []).some((x) => x.id === anonId && x.owner === '匿名同学' && x.ownerId === null), searchPlace.body && searchPlace.body.data && searchPlace.body.data.items.length);
+  const anonControlItem = await api('POST', '/api/items', {
+    token: zhouToken,
+    body: { type: 'idle', category: '教材书籍', title: '实名上架的旧教材', desc: '这一条是实名发布的对照条目', place: '图书馆', price: 26, deduct: 0.5 }
+  });
+  check('普通发布（不勾选匿名）anonymous=false', anonControlItem.status === 200 && anonControlItem.body.data.item.anonymous === false && anonControlItem.body.data.item.owner === '周予安', anonControlItem.body);
+  const normalGuest = await api('GET', '/api/items/' + encodeURIComponent(anonControlItem.body.data.item.id));
+  check('非匿名条目对游客正常显示真实发布者', normalGuest.status === 200 && normalGuest.body.data.item.owner === '周予安' && normalGuest.body.data.item.anonymous === false, normalGuest.body && normalGuest.body.data && normalGuest.body.data.item);
+  const adminAnonItems = await api('GET', '/api/admin/items?q=' + encodeURIComponent('匿名上架') + '&limit=50', { token: tokenAdmin });
+  const adminAnonRow = (adminAnonItems.body.data.items || []).filter((x) => x.id === anonId)[0];
+  check('后台内容审核可见匿名条目的真实发布者与学号工号',
+    adminAnonItems.status === 200 && !!adminAnonRow && adminAnonRow.anonymous === true && adminAnonRow.owner === '周予安' &&
+    adminAnonRow.ownerId === zhouId && adminAnonRow.ownerStudentId === '20260000002', adminAnonRow);
+  const userAdminItems = await api('GET', '/api/admin/items', { token: tokenUser });
+  check('普通用户不能访问后台内容列表查看匿名发布者（403）', userAdminItems.status === 403 && userAdminItems.body.code === 'FORBIDDEN', userAdminItems.body);
+  const adminSearchAnon = await api('GET', '/api/admin/items?q=' + encodeURIComponent('周予安') + '&limit=100', { token: tokenAdmin });
+  check('后台可按真实发布者姓名搜索到匿名条目',
+    adminSearchAnon.status === 200 && (adminSearchAnon.body.data.items || []).some((x) => x.id === anonId), adminSearchAnon.body && adminSearchAnon.body.data && adminSearchAnon.body.data.items.length);
+  const toggleOff = await api('PATCH', '/api/items/' + encodeURIComponent(anonId), { token: zhouToken, body: { anonymous: false } });
+  check('发布者可取消匿名（PATCH anonymous=false）', toggleOff.status === 200 && toggleOff.body.data.item.anonymous === false, toggleOff.body);
+  const publicAfterOff = await api('GET', '/api/items/' + encodeURIComponent(anonId));
+  check('取消匿名后公开详情显示真实发布者', publicAfterOff.status === 200 && publicAfterOff.body.data.item.owner === '周予安' && publicAfterOff.body.data.item.anonymous === false, publicAfterOff.body && publicAfterOff.body.data && publicAfterOff.body.data.item);
+  const toggleOn = await api('PATCH', '/api/items/' + encodeURIComponent(anonId), { token: zhouToken, body: { anonymous: true } });
+  check('发布者可重新开启匿名', toggleOn.status === 200 && toggleOn.body.data.item.anonymous === true, toggleOn.body);
+  const otherPatchAnon = await api('PATCH', '/api/items/' + encodeURIComponent(anonId), { token: tokenUser, body: { anonymous: false } });
+  check('其他用户不能修改匿名设置（403）', otherPatchAnon.status === 403, otherPatchAnon.body);
+  // 匿名失物被认领：动作返回值对认领人仍隐藏发布者
+  const anonLost = await api('POST', '/api/items', {
+    token: zhouToken,
+    body: { type: 'lost', category: '生活用品', title: '匿名发布的失物启事', desc: '匿名发布的失物，认领人不应看到发布者姓名', place: '二饭', reward: 0, question: '颜色？', answer: '白色', anonymous: true }
+  });
+  const anonLostId = anonLost.body.data.item.id;
+  const claimAnon = await api('POST', '/api/items/' + encodeURIComponent(anonLostId) + '/actions', { token: tokenUser, body: { action: 'claim', answer: '白色' } });
+  check('认领匿名失物后动作返回仍隐藏发布者（认领人只见匿名同学）',
+    claimAnon.status === 200 && claimAnon.body.data.item.owner === '匿名同学' && claimAnon.body.data.item.ownerId === null &&
+    claimAnon.body.data.item.claimedBy === '林知夏', claimAnon.body && claimAnon.body.data && claimAnon.body.data.item);
+  const ownerReturnAnon = await api('POST', '/api/items/' + encodeURIComponent(anonLostId) + '/actions', { token: zhouToken, body: { action: 'return' } });
+  check('匿名发布者本人仍可确认归还自己的失物', ownerReturnAnon.status === 200 && ownerReturnAnon.body.data.item.status === '已归还' && ownerReturnAnon.body.data.item.owner === '周予安', ownerReturnAnon.body);
+  const anonFav = await api('POST', '/api/users/me/favorites/' + encodeURIComponent(anonId), { token: tokenUser });
+  const meFavs = await api('GET', '/api/users/me', { token: tokenUser });
+  const favAnon = (meFavs.body.data.favorites || []).filter((x) => x.id === anonId)[0];
+  check('收藏夹接口中的匿名条目也隐藏真实发布者',
+    anonFav.status === 200 && !!favAnon && favAnon.owner === '匿名同学' && favAnon.ownerId === null, favAnon);
+  const cleanupAnon = await api('DELETE', '/api/items/' + encodeURIComponent(anonId), { token: zhouToken });
+  const cleanupAnon2 = await api('DELETE', '/api/items/' + encodeURIComponent(anonControlItem.body.data.item.id), { token: zhouToken });
+  check('发布者可删除自己的匿名 / 实名条目', cleanupAnon.status === 200 && cleanupAnon2.status === 200, [cleanupAnon.status, cleanupAnon2.status]);
 
   console.log('\n========================================');
   console.log('测试完成：通过 ' + passed + ' 项，失败 ' + failed + ' 项');

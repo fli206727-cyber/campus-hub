@@ -23,9 +23,9 @@ npm start            # 默认 http://localhost:3001
 | `http://localhost:3001/admin.html` | 管理后台（仅管理员 / 超级管理员可进） |
 | `http://localhost:3001/api/health` | 健康检查（前端靠它判断是否在线） |
 
-- 首次启动会自动建表并写入：**45 条种子内容**（与前端 `js/data.js` 完全一致）、**3 个演示账号**、李婕的 6 条初始积分流水、2 条示例反馈。
+- 首次启动会自动建表并写入：**45 条种子内容**（与前端 `js/data.js` 完全一致）、**3 个演示账号**、**14 条预设注册名单**（读取前端 `js/data.js` 的 `CampusData.roster`，三个演示账号对应行标记为已注册）、李婕的 6 条初始积分流水、2 条示例反馈。
 - 端口可用环境变量 `PORT` 覆盖；数据库文件默认 `backend/data/campus.db`，可用 `CAMPUS_DB` 覆盖。
-- 生产部署请设置 `JWT_SECRET` 环境变量（默认值是开发用密钥）。
+- 生产部署请设置 `JWT_SECRET` 环境变量（默认值是开发用密钥）；未设置时启动日志会打印 `[安全提示]`。
 - 也直接双击打开 `index.html`（`file://`）：前端会尝试连接 `http://localhost:3001`，连不上则自动走离线模式，**不影响离线版的独立运行**。
 
 ### 常用命令
@@ -34,7 +34,7 @@ npm start            # 默认 http://localhost:3001
 npm start                  # 启动服务
 npm run dev                # 启动并监听文件变化（node --watch）
 npm run seed -- --reset    # 清空业务表并重建种子数据（谨慎，会清掉在线模式下的改动）
-npm test                   # 接口与权限回归测试（125 项，使用独立测试库 test-api.db，不污染正式数据）
+npm test                   # 接口与权限回归测试（209 项，使用独立测试库 test-api.db，不污染正式数据）
 npm i --no-save puppeteer-core   # 仅首次跑端到端测试需要（不写入 package.json，不下载浏览器）
 node test/e2e.js           # 真实浏览器端到端测试（需先 npm start；使用本机 Chrome）
 ```
@@ -43,13 +43,46 @@ node test/e2e.js           # 真实浏览器端到端测试（需先 npm start�
 
 ## 二、演示账号
 
-| 角色 | 登录名 | 密码 | 说明 |
-|---|---|---|---|
-| 超级管理员 | `李婕` | `20260001` | 默认账号；可任命 / 撤销管理员、删除用户、查看全部后台 |
-| 管理员 | `管理员` | `admin123456` | 可审核内容、封禁普通用户、调整积分、处理反馈；不能改角色、不能删用户 |
-| 普通用户 | `林知夏` | `5224210101` | 用于演示「普通用户进入后台被拦截」与正常前台操作 |
+| 角色 | 姓名 | 学号 / 工号（11 位） | 密码 | 说明 |
+|---|---|---|---|---|
+| 超级管理员 | `李婕` | `20260000001` | `20260000001` | 默认账号；学生工作处，可任命 / 撤销管理员、删除用户、查看全部后台 |
+| 管理员 | `管理员` | `90000000001` | `admin123456` | 信息中心系统管理员；可审核内容、封禁普通用户、调整积分、处理反馈、维护注册名单 |
+| 普通用户 | `林知夏` | `52242101001` | `52242101001` | 计算机学院学生；用于演示「普通用户进入后台被拦截」与正常前台操作 |
 
-> 登录时姓名或学号都可以作为账号；密码使用 bcrypt 加盐哈希存储，数据库中不保存明文。
+> 登录时姓名或学号 / 工号都可以作为账号；密码使用 bcrypt 加盐哈希存储，数据库中不保存明文。
+> 三个演示账号统一使用 **11 位** 学号 / 工号；旧版 8 位 / 10 位学号的数据库需 `npm run seed -- --reset` 重建后使用新账号登录。
+
+### 注册名单（白名单）
+
+注册与登录都以 `roster` 表为唯一准入依据，**姓名 + 11 位学号 / 工号必须精确配对**（同时匹配同一条记录）。
+
+| 字段 | 说明 |
+|---|---|
+| `name` | 姓名 |
+| `code` | 11 位学号 / 工号（`/^\d{11}$/`，唯一） |
+| `kind` | 身份类别：`student` 学生 / `staff` 校园员工 / `admin` 教职工·职能部门 |
+| `title` | 具体身份：学生 / 快递员 / 保洁员 / 保安 / 辅导员 / 学院教务 / 系统管理员 / 超级管理员 |
+| `dept` | 院系或部门（可空） |
+| `role` | 账号角色（注册成功后写入 `users.role`）：`user` 普通用户或 `admin` 管理员，新增名单时独立选择；种子里的李婕为 `superadmin` |
+| `used_by` / `used_at` | 已注册用户 id 与注册时间；非空表示该名额已使用 |
+
+- **身份类别与账号角色分开**：学生用学号；快递员、保洁员、保安等校园员工用工号；教职工 / 职能部门（辅导员、学院教务、行政、系统管理员）用专属工号。`POST /api/admin/roster` 支持显式传 `role`（仅 `user` / `admin`，不允许 `superadmin`）；未传时学生与校园员工默认 `user`，教职工 / 职能部门默认 `admin`。因此可以把学生 / 员工单独设为管理员，也可以把教职工设为普通用户。
+- **注册**：名单未命中 → `400 NOT_IN_ROSTER`（提示联系辅导员、所在学院或相关职能部门（管理员）核对）；已注册（`used_by` 非空或 `users` 已有同名 / 同编码）→ `409 ALREADY_EXISTS`；成功则写入 `role / identity / identity_label`、名单行回写 `used_by / used_at`，并赠送 70 积分（流水标题「新同学报到礼」）。
+- **登录**：密码校验通过后校验名单准入：存在名单行满足 `code = users.student_id AND (name = users.username OR used_by = users.id)` 即通过（改名时已同步姓名与 `used_by`，不会再锁死账号）；无则 `403 IDENTITY_MISMATCH`。
+- **改名（需管理员审批）**：`PATCH /api/users/me`（或 `POST /api/users/me/rename`）只**提交改名申请**，写入 `rename_requests` 表，不立即修改姓名。提交时校验：新姓名 2–20 字、不能与当前姓名相同（`400 SAME_USERNAME`）、不能与**其他用户**重名（`409 DUPLICATE_USERNAME`）、不能与名单内**其他人员**重名（`409 DUPLICATE_ROSTER_NAME`）、同一用户不能有两条待审核申请（`409 PENDING_RENAME_EXISTS`），并写审计 `rename.request`。`GET /api/users/me` 返回 `renameRequests` 列表（含状态与审核备注）。管理员在后台「改名审批」通过（`PATCH /api/admin/renames/:id { action: 'approve' }`）时才在事务内同步 `users.username`、`items.owner_name`、`roster.name`，并给申请人发站内消息、写审计 `rename.approve`；通过前会再次校验重名 / 名单冲突（冲突返回 `409 DUPLICATE_ROSTER_NAME` / `DUPLICATE_USERNAME`，申请保持待审核，可改为拒绝）。拒绝（`action: 'reject'`）可带 200 字内备注，写站内消息与审计 `rename.reject`；已处理申请不可重复审核（`409 RENAME_NOT_PENDING`）。
+- **登录失败限流**：`src/lib/rateLimit.js` 零依赖内存 Map，以 `IP|账号（小写）` 为键统计 10 分钟窗口内的失败次数，最多 10 次；超出后登录直接返回 `429 TOO_MANY_ATTEMPTS`（「登录尝试次数过多，请 10 分钟后再试」，并带 `Retry-After` 头）；账号不存在或密码错误时计数，封禁 / 名单不符不计数，登录成功清零；按账号隔离。
+- **权限收口**：`POST /api/admin/roster` 与批量导入中，最终 `role = admin`（含 `kind = admin` 且未传 `role` 的默认情形）仅超级管理员（`admin:role:manage`）可新增，普通管理员返回 `403 FORBIDDEN`（「只有超级管理员可以新增管理员名单；如仅需普通用户账号，请选择账号角色为普通用户」）。
+- **后台维护接口**（权限点 `admin:roster:manage`，`admin` 与 `superadmin` 均可）：
+  - `GET /api/admin/roster?q=&kind=&role=&status=`：`q` 模糊匹配姓名 / 编码 / 部门，`role` 取 `user` / `admin` / `superadmin`，`status` 取 `used` / `unused`；返回 `{ roster, total, stats: { total, used, unused } }`，最多 500 条。
+  - `POST /api/admin/roster`：`{ name, code, kind, role?, title, dept }`；姓名 2–20 字、编码 11 位、`kind` 合法、`role` 取 `user` / `admin`（缺省按类别推导）、`title` 1–20 字（缺省用类别名）、`dept` ≤30 字；重复编码或姓名 `409 ALREADY_EXISTS`；`role = admin` 需超管；写入审计 `roster.add`。
+  - `POST /api/admin/roster/import`：`{ rows: [{ name, code, kind?, role?, title?, dept? }] }`，`rows` 必须为 1–500 项数组（否则 `400 INVALID_ROWS`）；单事务逐行按单条规则校验，非法字段 / 批内或库内重复编码 / 重复姓名 / 普通管理员新增管理员行 → 记入 `skipped[{ index(1 起), name, code, reason }]`，不影响其余行；返回 `{ created, skipped, entries }` 与文案「导入完成：成功 X 条，跳过 Y 条」；写入审计 `roster.import`。
+  - `DELETE /api/admin/roster/:id`：不存在 `404 ROSTER_NOT_FOUND`；已注册 `409 ROSTER_USED`（`该名单已完成注册，不能删除；如需限制登录请封禁对应用户`）；写入审计 `roster.delete`。
+- 前端配套：后台「注册名单」支持**批量导入**（每行 2–6 列，中英文逗号或 Tab 分隔，身份类别 / 角色支持中文别名，解析失败的行由后端跳过并弹窗列出明细，最多列前 50 条）与**导出 CSV**（按当前筛选条件，UTF-8 BOM + RFC4180 转义，文件名 `注册名单-YYYYMMDD.csv`）；「用户管理」标题右侧显示「注册名单另有 X 个名额待注册」或「名单已全部注册」并可一键跳到名单视图（`GET /api/admin/users` 返回体新增 `roster` 统计）。
+- **预设名单**（14 条，定义在 `js/data.js` 的 `CampusData.roster`，`seed.js` 通过 `loadFrontendData()` 读取写入）：
+  - 学生：林知夏 `52242101001`（已注册）、周予安 `20260000002`、苏晚 `20260000003`、许知远 `20260000004`、陈屿 `20260000005`、沈星回 `20260000006`
+  - 校园员工：王大力 `86000000001`（快递员 / 校园快递服务中心）、王秀兰 `86000000002`（保洁员 / 后勤保障部）、赵立军 `86000000003`（保安 / 保卫处）
+  - 教职工 / 职能部门：管理员 `90000000001`（系统管理员 / 信息中心，已注册）、张明 `91000000001`（辅导员 / 计算机学院）、李敏 `91000000002`（学院教务 / 计算机学院）、郑海 `91000000003`（后勤管理员 / 后勤保障部）
+  - 超级管理员：李婕 `20260000001`（超级管理员 / 学生工作处，已注册）
 
 ---
 
@@ -66,6 +99,7 @@ node test/e2e.js           # 真实浏览器端到端测试（需先 npm start�
 | `feedback:submit` | 提交反馈 | ✓ | ✓ | ✓ | ✓ |
 | `admin:moderate` | 审核 / 下架 / 删除任意内容 | | | ✓ | ✓ |
 | `admin:user:manage` | 查看用户、封禁 / 解封、调整积分 | | | ✓ | ✓ |
+| `admin:roster:manage` | 维护注册名单（学号 / 工号） | | | ✓ | ✓ |
 | `admin:feedback:manage` | 处理反馈并回复 | | | ✓ | ✓ |
 | `admin:stats:view` | 查看运营统计 | | | ✓ | ✓ |
 | `admin:logs:view` | 查看操作审计日志 | | | ✓ | ✓ |
@@ -85,7 +119,8 @@ node test/e2e.js           # 真实浏览器端到端测试（需先 npm start�
 
 | 表 | 用途 | 关键字段 |
 |---|---|---|
-| `users` | 账号 | id、username、student_id、password_hash、role、status、points、credit、tasks_done |
+| `users` | 账号 | id、username、student_id、password_hash、role、identity（身份类别）、identity_label（具体身份）、status、points、credit、tasks_done |
+| `roster` | 注册名单（白名单） | id、name、code（11 位，唯一）、kind、title、dept、role、used_by、used_at、created_at |
 | `items` | 三类业务条目 | id、type(lost/errand/idle)、category、title、description、status、owner_id、owner_name、reward、price、image、extra(JSON) |
 | `ledger` | 积分流水 | id、user_id、delta、title、type、balance、ref |
 | `favorites` | 收藏 | user_id + item_id 联合主键 |
@@ -106,8 +141,8 @@ node test/e2e.js           # 真实浏览器端到端测试（需先 npm start�
 
 | 方法 | 路径 | 权限 | 说明 |
 |---|---|---|---|
-| POST | `/api/auth/register` | 公开 | 注册：`{ username, studentId, password? }`，密码缺省为学号，赠送 70 积分 |
-| POST | `/api/auth/login` | 公开 | 登录：`{ username, password }`，返回 `token`、`user`、`permissions` |
+| POST | `/api/auth/register` | 公开 | 注册：`{ username, studentId, password? }`；`studentId` 为 11 位学号 / 工号，必须与姓名同时命中注册名单（否则 `400 NOT_IN_ROSTER`）；密码缺省为学号 / 工号，赠送 70 积分 |
+| POST | `/api/auth/login` | 公开 | 登录：`{ username, password }`，返回 `token`、`user`、`permissions`；同一 IP + 账号 10 分钟内失败 10 次后返回 `429 TOO_MANY_ATTEMPTS`；密码通过后校验名单准入（`code` 相同且姓名一致或 `used_by` 为本人），否则 `403 IDENTITY_MISMATCH` |
 | GET | `/api/auth/me` | 登录 | 当前用户与权限点 |
 | POST | `/api/auth/logout` | 登录 | 登出（JWT 无状态，客户端丢弃 token） |
 
@@ -117,8 +152,10 @@ node test/e2e.js           # 真实浏览器端到端测试（需先 npm start�
 |---|---|---|---|
 | GET | `/api/items?type=&category=&status=&q=&page=&limit=` | 公开 | 列表、筛选、关键词搜索、分页 |
 | GET | `/api/items/:id` | 公开 | 详情（登录时附带 `favorited`） |
-| POST | `/api/items` | 登录 | 发布；状态由服务端按类型设定，客户端传入的 `status` 会被忽略 |
-| PATCH | `/api/items/:id` | 本人或管理员 | 修改标题 / 描述 / 分类 / 地点 / 图片 / 悬赏 / 价格 / 问答等；普通用户不能直接改状态 |
+| POST | `/api/items` | 登录 | 发布；状态由服务端按类型设定，客户端传入的 `status` 会被忽略；传 `anonymous: true` 为匿名发布 |
+| PATCH | `/api/items/:id` | 本人或管理员 | 修改标题 / 描述 / 分类 / 地点 / 图片 / 悬赏 / 价格 / 问答 / `anonymous`（切换匿名）等；普通用户不能直接改状态 |
+
+> **匿名发布口径**：`items.anonymous = 1` 的条目在公开列表、详情、搜索、收藏夹、状态动作返回中对游客与其他用户显示 `owner: '匿名同学'`、`ownerId: null`，且公开搜索 `q` 不会按真实发布者姓名命中匿名条目；发布者本人与管理员调用公开接口时仍返回真实 `owner` / `ownerId`。管理后台 `GET /api/admin/items` 始终返回真实发布者并附带 `ownerStudentId` / `ownerIdentity` / `ownerIdentityLabel`，可按真实姓名搜索。
 | DELETE | `/api/items/:id` | 本人或管理员 | 删除条目 |
 | POST | `/api/items/:id/actions` | 登录 | 状态机动作：`{ action, answer?, usePoints? }` |
 | POST | `/api/items/:id/messages` | 登录 | 给发布者留言，写入对方站内消息 |
@@ -158,14 +195,15 @@ node test/e2e.js           # 真实浏览器端到端测试（需先 npm start�
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/api/users/me` | 资料 + 积分流水 + 收藏 + 消息（前端同步用） |
-| PATCH | `/api/users/me` | 修改姓名（同步更新其发布条目的展示名） |
-| POST | `/api/users/me/password` | 修改密码：`{ oldPassword, newPassword }` |
+| GET | `/api/users/me` | 资料 + 积分流水 + 收藏 + 消息 + 我的改名申请 `renameRequests`（前端同步用） |
+| PATCH | `/api/users/me`（别名 `POST /api/users/me/rename`） | **提交改名申请**（不立即生效，需管理员审核通过）：`{ username, reason? }`；与当前姓名相同 `400 SAME_USERNAME`，与名单内其他人员重名 `409 DUPLICATE_ROSTER_NAME`，users 内重名 `409 DUPLICATE_USERNAME`，已有待审核申请 `409 PENDING_RENAME_EXISTS` |
+| GET | `/api/users/me/renames` | 我的改名申请列表（最近 20 条） |
+| POST | `/api/users/me/password` | 修改密码：`{ oldPassword, newPassword }`（原密码错误 `400 BAD_PASSWORD`，新密码 6–32 位） |
 | GET | `/api/users/me/ledger` | 积分流水 |
 | GET | `/api/users/me/favorites` | 收藏列表 |
 | POST | `/api/users/me/favorites/:itemId` | 收藏 / 取消收藏（toggle） |
 | GET | `/api/users/me/messages` | 站内消息 |
-| POST | `/api/users/me/messages/:id/read` | 标记已读 |
+| POST | `/api/users/me/messages/:id/read` | 标记已读（只能操作本人消息，否则 `404`） |
 
 ### 反馈
 
@@ -178,13 +216,19 @@ node test/e2e.js           # 真实浏览器端到端测试（需先 npm start�
 
 | 方法 | 路径 | 所需权限 | 说明 |
 |---|---|---|---|
-| GET | `/api/admin/stats` | `admin:stats:view` | 用户 / 内容 / 积分 / 反馈统计 + 最近内容与日志 |
-| GET | `/api/admin/users?q=&role=&status=&page=&limit=` | `admin:user:manage` | 用户列表（含发布数，不含密码哈希） |
+| GET | `/api/admin/stats` | `admin:stats:view` | 用户 / 内容 / 积分 / 反馈 / 注册名单 / 待审核改名（`renames.pending`）统计 + 最近内容（含匿名条目真实发布者）与日志 |
+| GET | `/api/admin/users?q=&role=&identity=&status=&page=&limit=` | `admin:user:manage` | 用户列表（含发布数、身份 `identity` 与具体身份，不含密码哈希）；`identity` 取 `student` / `staff` / `admin`，可与 `role` 组合筛选；返回体额外带 `roster: { total, used, unused }` 供「待注册提示」使用 |
 | GET | `/api/admin/users/:id` | `admin:user:manage` | 用户详情与流水 |
 | PATCH | `/api/admin/users/:id` | `admin:user:manage`（status）/ `admin:role:manage`（role） | 封禁 / 解封、修改角色 |
 | POST | `/api/admin/users/:id/points` | `admin:user:manage` | 调整积分：`{ delta, reason }`，写流水与审计 |
 | DELETE | `/api/admin/users/:id` | `admin:user:delete` | 删除用户（仅超管） |
-| GET | `/api/admin/items?type=&status=&q=&page=&limit=` | `admin:moderate` | 全部内容审核列表 |
+| GET | `/api/admin/roster?q=&kind=&role=&status=` | `admin:roster:manage` | 注册名单列表（姓名 / 编码 / 部门搜索，身份类别、账号角色与注册状态筛选）+ `{ total, stats: { total, used, unused } }`，最多 500 条 |
+| POST | `/api/admin/roster` | `admin:roster:manage` | 新增名单：`{ name, code, kind, role?, title, dept }`；`role` 仅 `user` / `admin`，缺省时 admin 类别 → 管理员、其余 → 普通用户；`role = admin` 仅超管可加（否则 `403 FORBIDDEN`）；写审计 `roster.add` |
+| POST | `/api/admin/roster/import` | `admin:roster:manage` | 批量导入：`{ rows }`（1–500 项）；单事务逐行校验，失败行进 `skipped` 明细；返回 `{ created, skipped, entries }`；写审计 `roster.import` |
+| DELETE | `/api/admin/roster/:id` | `admin:roster:manage` | 删除未注册名单；已注册 `409 ROSTER_USED`；写审计 `roster.delete` |
+| GET | `/api/admin/renames?status=pending\|approved\|rejected` | `admin:user:manage` | 改名申请列表（含申请人姓名 / 学号工号 / 身份、原姓名 → 新姓名、理由、审核人 / 备注 / 时间）；返回 `{ renames, total, pending }`，`pending` 为全部待审核数量 |
+| PATCH | `/api/admin/renames/:id` | `admin:user:manage` | 审核改名：`{ action: 'approve' \| 'reject', note?<200字 }`；通过时二次校验重名并在事务内更新 `users.username` / `items.owner_name` / `roster.name`、发站内消息、写审计 `rename.approve`；拒绝写审计 `rename.reject`；已处理 `409 RENAME_NOT_PENDING` |
+| GET | `/api/admin/items?type=&status=&q=&page=&limit=` | `admin:moderate` | 全部内容审核列表：**始终返回真实发布者**，每条含 `anonymous`、`ownerStudentId`、`ownerIdentity`、`ownerIdentityLabel`；`q` 可按真实发布者姓名搜索（含匿名内容） |
 | PATCH | `/api/admin/items/:id` | `admin:moderate` | 强制修改状态（审核下架 / 恢复，不触发积分） |
 | DELETE | `/api/admin/items/:id` | `admin:moderate` | 删除内容 |
 | GET | `/api/admin/feedback?status=` | `admin:feedback:manage` | 反馈列表 |
@@ -207,9 +251,13 @@ node test/e2e.js           # 真实浏览器端到端测试（需先 npm start�
 - **越权防护**：修改 / 删除条目必须满足「本人或管理员」；认领 / 接单 / 购买禁止操作自己的条目；状态流转只允许合法前置状态。
 - **即时失效**：封禁、改角色、删用户在下一个请求立即生效（中间件每次查库）。
 - **防后台锁死**：不能封禁自己、不能改自己的角色、不能封禁 / 删除超级管理员、不能删除自己。
-- **输入校验**：学号 6–12 位数字、密码 6–32 位、标题 / 描述长度、分类必须属于对应模块、图片地址格式与体积限制、请求体上限 6MB。
+- **输入校验**：学号 / 工号 11 位数字（`/^\d{11}$/`）、密码 6–32 位、姓名 2–20 字、标题 / 描述长度、分类必须属于对应模块、图片地址格式与体积限制、请求体上限 6MB。
+- **注册准入**：注册与登录都以 `roster` 表为准（注册需姓名 + 11 位学号 / 工号精确配对；登录以编码为锚点、姓名一致或已绑定本人即通过）；名单行 `used_by` 标记防止同一名额重复注册；已注册名单禁止删除（`ROSTER_USED`）；改名需管理员审核通过后才同步名单姓名，仍不允许改成名单内其他人员姓名（`DUPLICATE_ROSTER_NAME`）。
+- **改名审批**：`rename_requests` 表记录每次申请（`old_name` / `new_name` / `reason` / `status` / `review_note` / `reviewed_by` / `reviewed_at`）；只有 `status = 'pending'` 可审核，通过时事务内同步 `users.username`、`items.owner_name`、`roster.name` 并发站内消息，拒绝时记录原因并通知申请人；删除用户会级联清理其改名申请。
+- **权限收口**：管理员名单（`role = admin`，含 `kind = admin` 默认角色）仅超级管理员可新增（单条与批量导入同规则）；普通管理员只能新增普通用户名单。
+- **登录防爆破**：同一 IP + 账号 10 分钟窗口内失败 10 次后返回 `429 TOO_MANY_ATTEMPTS`（`Retry-After`），登录成功清零，按账号隔离（内存 Map，进程重启清零）。
 - **积分安全**：所有扣减走 `addLedger`，余额不足直接拒绝并回滚事务；积分调整写流水且记审计。
-- **审计**：管理员的内容审核、用户封禁、角色变更、积分调整、删除、反馈回复全部写入 `audit_logs`。
+- **审计**：管理员的内容审核、用户封禁、角色变更、积分调整、删除、反馈回复、注册名单增删与批量导入全部写入 `audit_logs`。
 - **静态目录隔离**：`/backend/*` 一律 404，数据库文件与后端源码无法通过 HTTP 下载；仅托管前端静态页面。
 - **CORS**：允许 `file://` 打开页面时的跨域调用（仅 `Authorization` 头，不允许携带 Cookie）。
 
@@ -226,24 +274,25 @@ backend/
 ├── src/
 │   ├── server.js                 入口：建表 / 种子 / 中间件 / 路由 / 静态托管
 │   ├── db.js                     连接、建表、行 → 前端口径对象
-│   ├── seed.js                   种子数据（vm 加载前端 js/data.js 保证 45 条一致）
+│   ├── seed.js                   种子数据（vm 加载前端 js/data.js 保证 45 条内容与 14 条注册名单一致）
 │   ├── lib/
 │   │   ├── roles.js              角色与权限矩阵（单一事实来源）
 │   │   ├── constants.js          分类、状态、默认状态、统一 PRICING 定价常量
 │   │   ├── pricing.js            抵扣换算、托管预扣 / 结算 / 退回
 │   │   ├── http.js               ApiError / ok / wrap 等响应助手
+│   │   ├── rateLimit.js          登录失败限流（IP + 账号，10 分钟 / 10 次，内存 Map）
 │   │   └── tx.js                 事务、积分流水、审计
 │   ├── middleware/
 │   │   └── auth.js               JWT 校验、requirePerm、requireRole
 │   └── routes/
-│       ├── auth.js               注册 / 登录 / 当前用户
-│       ├── users.js              我的资料、流水、收藏、消息
+│       ├── auth.js               注册 / 登录（注册名单校验 + 登录限流）/ 当前用户
+│       ├── users.js              我的资料（提交改名申请 / 我的改名申请）、流水、收藏、消息、修改密码
 │       ├── items.js              条目 CRUD、状态机、留言
 │       ├── feedback.js           反馈提交
-│       └── admin.js              后台：统计 / 用户 / 内容 / 反馈 / 日志
+│       └── admin.js              后台：统计 / 用户 / 注册名单（含批量导入）/ 内容 / 反馈 / 日志
 └── test/
-    ├── api.test.js               接口与权限回归测试（125 项）
-    └── e2e.js                    浏览器端到端测试（32 项）
+    ├── api.test.js               接口与权限回归测试（209 项）
+    └── e2e.js                    浏览器端到端测试（55 项）
 ```
 
 ---
@@ -271,8 +320,8 @@ backend/
 
 | 测试 | 内容 | 结果 |
 |---|---|---|
-| `npm test`（`test/api.test.js`） | 游客权限、注册登录、越权防护、管理员 / 超管权限边界、三类状态机与积分结算、定价范围与抵扣校验、发布托管与退回、内容审核、反馈与站内消息、审计日志、用户删除、静态目录保护 | 125 / 125 通过 |
-| `node test/e2e.js` | 在线探测、管理员 / 超管 / 普通用户登录跳转、后台视图、个人中心角色徽标、普通用户权限拦截页、在线发布、在线接单、后端不可达时回退离线 | 32 / 32 通过 |
+| `npm test`（`test/api.test.js`） | 游客权限、注册登录、越权防护、管理员 / 超管权限边界、三类状态机与积分结算、定价范围与抵扣校验、发布托管与退回、内容审核、反馈与站内消息、审计日志、用户删除、静态目录保护、注册名单与身份角色（未入册 / 配对失败 / 名单注册与登录 / 后台增删名单 / 已注册不可删）、改名申请与管理员审批（待审核不改名 / 重复申请 / 重名冲突 / 通过后同步名单与条目 / 拒绝通知 / 审核时二次冲突校验）、管理员名单权限收口、登录失败限流、批量导入与跳过明细、用户列表名单统计、修改密码与消息已读、匿名发布（公开列表与详情隐藏 / 搜索防反查 / 后台可见真实发布者与学号 / 本人可管理 / 切换匿名 / 收藏夹与动作返回） | 251 / 251 通过 |
+| `node test/e2e.js` | 在线探测、管理员 / 超管 / 普通用户登录跳转、后台视图（注册名单视图与导入导出按钮、超管 / 非超管名单弹窗差异、改名审批视图 / 拒绝弹窗 / 已拒绝筛选、匿名条目后台可见真实发布者）、个人中心角色徽标与「消息通知 / 账号安全」（含改名申请表单与历史记录）、前台发布弹窗匿名勾选与游客视角匿名展示、普通用户权限拦截页、在线发布、在线接单、后端不可达时回退离线 | 55 / 55 通过 |
 
 端到端测试截图保存在工作区 `lab_shots/online/`（管理员与超管后台、用户管理、内容审核、反馈处理、操作日志、权限说明、普通用户拦截页、在线首页等）。
 
@@ -288,6 +337,21 @@ backend/
 
 **Q：为什么登录后直接进了管理后台？**
 管理员 / 超级管理员登录后按角色跳转到 `admin.html`；在后台左下角点「返回网站前台」即可回到 `index.html`。普通用户登录后回到前台。
+
+**Q：为什么提示「未在注册名单中」？**
+注册采用名单制：姓名与 11 位学号 / 工号必须由辅导员、所在学院或相关职能部门（管理员）提前录入注册名单（学生用学号，快递员 / 保洁员 / 保安等校园员工用工号，管理员用专属工号），并在后台「注册名单」视图中可见。核对无误仍无法注册时请管理员在「注册名单」新增该条记录。
+
+**Q：为什么登录提示「姓名与学号 / 工号不在注册名单中」？**
+账号的学号 / 工号在名单中找不到对应记录（例如从旧版本数据库升级而来、或名单行被管理员删除）。改名申请经管理员审批通过时会自动同步名单姓名，不会再因改名触发；如仍出现请联系管理员核对名单，旧版数据库请执行 `npm run seed -- --reset` 重建种子账号与名单。
+
+**Q：提交改名申请后多久生效？**
+改名不会立即生效：申请进入后台「改名审批」队列，管理员通过后才会更新账号姓名、已发布内容的展示名与注册名单，并给你发站内消息；被拒绝时会附上原因，可修改后重新提交。待审核期间不能重复提交，新姓名也不能与名单内其他人员或已有用户重名。
+
+**Q：为什么提示「登录尝试次数过多，请 10 分钟后再试」？**
+同一 IP + 同一账号在 10 分钟内连续登录失败（账号不存在或密码错误）达到 10 次触发限流（`429 TOO_MANY_ATTEMPTS`），等待窗口过去或登录成功即清零；限流按账号隔离，不影响其他账号。
+
+**Q：普通管理员为什么新增不了管理员名单？**
+权限收口：`role = admin` 的名单（含 `kind = admin` 默认角色）仅超级管理员（李婕）可新增，普通管理员只能新增普通用户名单（只能先建成普通用户，再由超级管理员在用户管理中任命管理员）。批量导入中这类行会被跳过并在明细中说明。
 
 **Q：`npm test` 会不会改动演示数据？**
 不会。测试使用独立数据库 `backend/data/test-api.db` 与端口 3012，结束后自动清理。

@@ -130,6 +130,32 @@ const SEED_IDLE = [
   { id: 'I15', title: '跑步鞋 42 码（穿了两次）', desc: '体育课买的跑鞋，尺码不合适。鞋底几乎无磨损，鞋盒还在。适合 42 码的同学。', category: '生活好物', price: 120, image: IMG.shoes, tags: ['42码', '近全新'], status: '在售', owner: '许清越', place: '操场看台', deduct: 0.5, credit: 4.5 }
 ]
 
+/**
+ * 预设注册名单（与原生版 js/data.js 的 CampusData.roster 保持一致）
+ * 注册 / 登录唯一准入：姓名 + 11 位学号 / 工号必须精确命中一条记录。
+ * kind：student 学生 / staff 校园员工 / admin 职能部门·管理员；role：注册后获得的角色。
+ */
+export const ROSTER = [
+  // 学生（role: user）
+  { name: '林知夏', code: '52242101001', kind: 'student', title: '学生', dept: '计算机学院', role: 'user' },
+  { name: '周予安', code: '20260000002', kind: 'student', title: '学生', dept: '计算机学院', role: 'user' },
+  { name: '苏晚', code: '20260000003', kind: 'student', title: '学生', dept: '计算机学院', role: 'user' },
+  { name: '许知远', code: '20260000004', kind: 'student', title: '学生', dept: '计算机学院', role: 'user' },
+  { name: '陈屿', code: '20260000005', kind: 'student', title: '学生', dept: '计算机学院', role: 'user' },
+  { name: '沈星回', code: '20260000006', kind: 'student', title: '学生', dept: '计算机学院', role: 'user' },
+  // 校园员工：快递员 / 保洁员 / 保安使用工号（role: user）
+  { name: '王大力', code: '86000000001', kind: 'staff', title: '快递员', dept: '校园快递服务中心', role: 'user' },
+  { name: '王秀兰', code: '86000000002', kind: 'staff', title: '保洁员', dept: '后勤保障部', role: 'user' },
+  { name: '赵立军', code: '86000000003', kind: 'staff', title: '保安', dept: '保卫处', role: 'user' },
+  // 职能部门 / 管理员：专属工号（role: admin）
+  { name: '管理员', code: '90000000001', kind: 'admin', title: '系统管理员', dept: '信息中心', role: 'admin' },
+  { name: '张明', code: '91000000001', kind: 'admin', title: '辅导员', dept: '计算机学院', role: 'admin' },
+  { name: '李敏', code: '91000000002', kind: 'admin', title: '学院教务', dept: '计算机学院', role: 'admin' },
+  { name: '郑海', code: '91000000003', kind: 'admin', title: '后勤管理员', dept: '后勤保障部', role: 'admin' },
+  // 超级管理员
+  { name: '李婕', code: '20260000001', kind: 'admin', title: '超级管理员', dept: '学生工作处', role: 'superadmin' }
+]
+
 export const SEED = {
   images: IMG,
   imageNames: IMAGE_NAMES,
@@ -175,6 +201,13 @@ function write(key, value) {
 
 function uid(prefix) {
   return (prefix || 'id') + '-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 7)
+}
+
+/** 在预设注册名单中按「姓名 + 编码」精确配对，未命中返回 null */
+function findRoster(name, code) {
+  const n = String(name || '').trim()
+  const c = String(code || '').trim()
+  return ROSTER.find((r) => r.name === n && r.code === c) || null
 }
 
 function pad(n) { return n < 10 ? '0' + n : String(n) }
@@ -241,7 +274,8 @@ function seedLedger() {
 }
 
 const DEFAULT_USER = {
-  id: 'u-lijie', username: '李婕', studentId: '20260001', password: '20260001',
+  id: 'u-lijie', username: '李婕', studentId: '20260000001', password: '20260000001',
+  identity: 'admin', identityLabel: '超级管理员', role: 'superadmin',
   points: 1280, credit: 4.9, joined: '2024-09-01', tasksDone: 12
 }
 
@@ -351,6 +385,32 @@ export const useDataStore = defineStore('data', () => {
     messages.value = read(KEYS.messages, [])
     if (!Array.isArray(read(KEYS.users, null))) write(KEYS.users, [{ ...DEFAULT_USER }])
     if (!Array.isArray(read(KEYS.ledger, null))) write(KEYS.ledger, [])
+    migrateDefaultUser()
+  }
+  /** 自愈：旧版默认账号为 8 位学号，升级为 11 位并补齐身份字段（保留积分等其余数据） */
+  function migrateDefaultUser() {
+    const list = read(KEYS.users, null)
+    if (!Array.isArray(list)) return
+    let changed = false
+    list.forEach((u) => {
+      if (u && u.id === DEFAULT_USER.id && u.studentId !== DEFAULT_USER.studentId) {
+        u.studentId = DEFAULT_USER.studentId
+        u.password = DEFAULT_USER.password
+        u.identity = DEFAULT_USER.identity
+        u.identityLabel = DEFAULT_USER.identityLabel
+        u.role = DEFAULT_USER.role
+        changed = true
+      }
+    })
+    if (changed) write(KEYS.users, list)
+    const saved = read(KEYS.session, null)
+    if (saved && saved.id === DEFAULT_USER.id && saved.studentId !== DEFAULT_USER.studentId) {
+      saved.studentId = DEFAULT_USER.studentId
+      saved.identity = DEFAULT_USER.identity
+      saved.identityLabel = DEFAULT_USER.identityLabel
+      saved.role = DEFAULT_USER.role
+      write(KEYS.session, saved)
+    }
   }
   function getList(type) { return lists[type] ? lists[type].value : [] }
   function getItem(type, id) {
@@ -501,7 +561,11 @@ export const useUserStore = defineStore('user', () => {
     const matched = users.value.find((u) =>
       (u.username === name || u.studentId === name) && u.password === String(password || '').trim()
     )
-    if (!matched) return { ok: false, message: '姓名 / 学号或密码不正确，请重试' }
+    if (!matched) return { ok: false, message: '姓名 / 学号 / 工号或密码不正确，请重试' }
+    // 离线同样校验姓名 + 学号 / 工号配对仍在注册名单中（默认账号李婕已在名单内）
+    if (!findRoster(matched.username, matched.studentId)) {
+      return { ok: false, code: 'IDENTITY_MISMATCH', message: '该账号的姓名与学号 / 工号不在注册名单中，请联系辅导员或管理员核对。' }
+    }
     session.value = { ...matched }
     write(KEYS.session, session.value)
     return { ok: true, user: session.value }
@@ -509,20 +573,32 @@ export const useUserStore = defineStore('user', () => {
   function register(payload) {
     const name = String(payload.username || '').trim()
     const sid = String(payload.studentId || '').trim()
-    if (!name || !sid) return { ok: false, message: '请填写姓名与学号' }
+    if (!name || !sid) return { ok: false, message: '请填写姓名与学号 / 工号' }
+    if (!/^\d{11}$/.test(sid)) return { ok: false, code: 'INVALID_STUDENT_ID', message: '学号 / 工号需为 11 位数字' }
     if (users.value.some((u) => u.username === name || u.studentId === sid)) {
-      return { ok: false, message: '该姓名或学号已注册，请直接登录' }
+      return { ok: false, code: 'ALREADY_EXISTS', message: '该姓名或学号 / 工号已注册，请直接登录' }
+    }
+    // 注册名单唯一准入：姓名 + 11 位编码必须命中预设名单中的一条记录
+    const entry = findRoster(name, sid)
+    if (!entry) {
+      return {
+        ok: false,
+        code: 'NOT_IN_ROSTER',
+        message: '姓名与学号 / 工号不匹配，未在注册名单中。请联系辅导员、所在学院或相关职能部门（管理员）核对后重试。'
+      }
     }
     const created = {
       id: uid('u'), username: name, studentId: sid, password: sid,
-      points: 70, credit: 5.0, joined: new Date().toISOString().slice(0, 10), tasksDone: 0
+      role: entry.role || (entry.kind === 'admin' ? 'admin' : 'user'),
+      identity: entry.kind || 'student', identityLabel: entry.title || '',
+      points: 0, credit: 5.0, joined: new Date().toISOString().slice(0, 10), tasksDone: 0
     }
     users.value.push(created)
     write(KEYS.users, users.value)
     session.value = { ...created }
     write(KEYS.session, session.value)
     useWalletStore().addPoints(70, '新同学报到礼', 'bonus')
-    return { ok: true, user: session.value }
+    return { ok: true, user: { ...session.value } }
   }
   function logout() {
     session.value = null
@@ -534,6 +610,13 @@ export const useUserStore = defineStore('user', () => {
     return item.ownerId === u.id || item.owner === u.username ||
       item.acceptedById === u.id || item.claimedById === u.id
   }
+  /** 匿名条目对访客隐藏真实发布者；发布者本人仍看到自己的姓名 */
+  function ownerLabel(item) {
+    if (!item) return ''
+    if (!item.anonymous) return item.owner
+    if (session.value && item.ownerId && session.value.id === item.ownerId) return item.owner
+    return '匿名同学'
+  }
   /** 未登录拦截：toast 提示 + 跳登录页并带回跳地址 */
   function requireAuth(action, redirect) {
     if (session.value) return true
@@ -543,6 +626,6 @@ export const useUserStore = defineStore('user', () => {
     return false
   }
   return {
-    users, session, isLoggedIn, init, patchSession, login, register, logout, isMine, requireAuth
+    users, session, isLoggedIn, init, patchSession, login, register, logout, isMine, ownerLabel, requireAuth
   }
 })

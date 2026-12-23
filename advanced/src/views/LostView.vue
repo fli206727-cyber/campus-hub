@@ -57,7 +57,7 @@ function resetForm() {
   Object.assign(form, {
     kind: '寻物', category: SEED.categories.lost[0], title: '', place: '', reward: 60,
     desc: '', image: SEED.images.card, date: new Date().toISOString().slice(0, 10),
-    question: '', answer: ''
+    question: '', answer: '', anonymous: false
   })
   Object.keys(errors).forEach((k) => delete errors[k])
 }
@@ -79,6 +79,7 @@ function submit() {
     date: form.date || new Date().toISOString().slice(0, 10),
     question: form.question.trim(), answer: form.answer.trim(),
     tags: ['新发布', form.category], status: '待认领',
+    anonymous: !!form.anonymous,
     owner: userStore.session.username, ownerId: userStore.session.id
   })
   showPublish.value = false
@@ -139,6 +140,7 @@ function submit() {
         <label class="field"><span>日期</span><input v-model="form.date" type="date"></label>
         <label class="field" :class="{ 'has-error': errors.question }"><span>认领特征问题</span><input v-model="form.question" maxlength="50" placeholder="例如：卡片背面贴纸是什么？"><small class="field-error">{{ errors.question }}</small></label>
         <label class="field" :class="{ 'has-error': errors.answer }"><span>正确答案</span><input v-model="form.answer" maxlength="30" placeholder="例如：银杏叶"><small class="field-error">{{ errors.answer }}</small></label>
+        <label class="field field--wide"><span class="inline-label">发布身份</span><label class="check-line"><input v-model="form.anonymous" type="checkbox"><span>匿名发布（前台不显示真实姓名）</span></label></label>
       </form>
     </AppModal>
   </div>

@@ -50,7 +50,7 @@ onBeforeUnmount(() => { if (timer) window.clearTimeout(timer) })
 function resetForm() {
   Object.assign(form, {
     title: '', category: SEED.categories.errand[0], reward: 60, place: '',
-    doorstep: false, deadlineHours: 4, desc: '', image: SEED.images.parcel
+    doorstep: false, deadlineHours: 4, desc: '', image: SEED.images.parcel, anonymous: false
   })
   Object.keys(errors).forEach((k) => delete errors[k])
 }
@@ -73,6 +73,7 @@ function submit() {
     desc: form.desc.trim(), image: form.image || SEED.images.parcel,
     tags: ['新发布', form.category], status: '待接单',
     credit: userStore.session.credit || 5,
+    anonymous: !!form.anonymous,
     owner: userStore.session.username, ownerId: userStore.session.id
   })
   showPublish.value = false
@@ -129,6 +130,7 @@ function submit() {
         <label class="field"><span>截止时间</span><select v-model.number="form.deadlineHours"><option :value="2">2 小时后</option><option :value="4">4 小时后</option><option :value="8">8 小时后</option><option :value="24">明天此时</option></select></label>
         <label class="field field--wide" :class="{ 'has-error': errors.desc }"><span>详细说明</span><textarea v-model="form.desc" rows="4" placeholder="取件码、送达位置、注意事项…"></textarea><small class="field-error">{{ errors.desc }}</small></label>
         <div class="field field--wide"><span>任务照片</span><ImagePicker v-model="form.image" :fallback="SEED.images.parcel" /></div>
+        <label class="field field--wide"><span class="inline-label">发布身份</span><label class="check-line"><input v-model="form.anonymous" type="checkbox"><span>匿名发布（前台不显示真实姓名）</span></label></label>
       </form>
     </AppModal>
   </div>

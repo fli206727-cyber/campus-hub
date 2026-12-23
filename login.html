@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="登录或注册校园生活志，使用你的姓名与学号。默认体验账号：李婕 / 20260001。">
+  <meta name="description" content="登录或注册校园生活志，使用你的姓名与 11 位学号 / 工号。默认体验账号：李婕 / 20260000001。">
   <title>登录与注册 · 校园生活志</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -24,7 +24,7 @@
       <div class="auth-demo">
         <span class="auth-demo-label">默认体验账号 / DEMO ACCOUNT</span>
         <b class="auth-demo-name">李婕</b>
-        <span class="auth-demo-tip">密码即学号：20260001</span>
+        <span class="auth-demo-tip">学号 / 工号即密码：20260000001</span>
       </div>
     </section>
 
@@ -35,20 +35,20 @@
       </div>
 
       <form id="form-login" class="auth-form" novalidate>
-        <label class="field"><span>姓名或学号</span><input name="username" placeholder="例如：李婕" autocomplete="username" maxlength="20"></label>
-        <label class="field"><span>密码（学号）</span><input name="password" type="password" placeholder="请输入学号" autocomplete="current-password" maxlength="20"></label>
+        <label class="field"><span>姓名或学号 / 工号</span><input name="username" placeholder="例如：李婕" autocomplete="username" maxlength="20"><small class="field-error"></small></label>
+        <label class="field"><span>密码（学号 / 工号）</span><input name="password" type="password" placeholder="请输入学号 / 工号" autocomplete="current-password" maxlength="32"><small class="field-error"></small></label>
         <p class="form-error" aria-live="polite"></p>
         <button type="submit" class="btn btn--primary btn--full">进入校园生活志 →</button>
-        <p class="auth-form-note">还没有账号？点上方「注册」，用姓名与学号即可开通，附赠 70 积分。</p>
+        <p class="auth-form-note">仅限本校在册学生与教职工：姓名需与 11 位学号 / 工号一致。还没有账号？点上方「注册」，用名单内的姓名与学号 / 工号开通，附赠 70 积分。</p>
       </form>
 
       <form id="form-register" class="auth-form" novalidate hidden>
-        <label class="field"><span>姓名</span><input name="username" placeholder="例如：李婕" maxlength="20"></label>
-        <label class="field"><span>学号（即密码）</span><input name="studentId" inputmode="numeric" placeholder="6–12 位数字" maxlength="12"></label>
-        <label class="field"><span>再次输入学号</span><input name="confirmId" inputmode="numeric" placeholder="再填一次，确保无误" maxlength="12"></label>
+        <label class="field"><span>姓名</span><input name="username" placeholder="例如：李婕" maxlength="20"><small class="field-error"></small></label>
+        <label class="field"><span>学号 / 工号（11 位，即密码）</span><input name="studentId" inputmode="numeric" placeholder="11 位数字" maxlength="11"><small class="field-error"></small></label>
+        <label class="field"><span>再次输入学号 / 工号</span><input name="confirmId" inputmode="numeric" placeholder="再填一次，确保无误" maxlength="11"><small class="field-error"></small></label>
         <p class="form-error" aria-live="polite"></p>
         <button type="submit" class="btn btn--primary btn--full">注册并领取 70 积分 →</button>
-        <p class="auth-form-note">本站为前端演示版，账号信息仅保存在你自己的浏览器里。</p>
+        <p class="auth-form-note">仅限本校在册学生与教职工注册：姓名需与 11 位学号 / 工号一致（快递员、保洁员、保安等校园员工使用工号，管理员使用专属工号）。若无法注册，请联系辅导员、所在学院或相关职能部门（管理员）核对名单。本站为前端演示版，账号信息仅保存在你自己的浏览器里。</p>
       </form>
     </section>
   </main>

@@ -33,13 +33,13 @@ const meta = computed(() => {
   const it = item.value
   if (!it) return []
   if (type.value === 'lost') return [
-    ['地点', it.place], ['时间', it.date], ['悬赏', `${it.reward} 积分`], ['发布者', it.owner]
+    ['地点', it.place], ['时间', it.date], ['悬赏', `${it.reward} 积分`], ['发布者', userStore.ownerLabel(it)]
   ]
   if (type.value === 'errand') return [
-    ['路线', it.place], ['酬劳', `${it.reward} 积分`], ['截止', formatFullDate(it.deadline)], ['发布者', it.owner]
+    ['路线', it.place], ['酬劳', `${it.reward} 积分`], ['截止', formatFullDate(it.deadline)], ['发布者', userStore.ownerLabel(it)]
   ]
   return [
-    ['成色', (it.tags || []).join(' / ')], ['位置', it.place], ['价格', `¥${it.price}`], ['发布者', it.owner]
+    ['成色', (it.tags || []).join(' / ')], ['位置', it.place], ['价格', `¥${it.price}`], ['发布者', userStore.ownerLabel(it)]
   ]
 })
 const asideValue = computed(() => {
@@ -349,12 +349,12 @@ function toggleShelf() {
 
     <!-- 联系发布者：不要求登录 -->
     <AppModal
-      :open="contactOpen" :title="`联系 ${item.owner || '发布者'}`" subtitle="请说明你是从「校园生活志」看到的，礼貌沟通更容易成功。"
+      :open="contactOpen" :title="`联系 ${userStore.ownerLabel(item) || '发布者'}`" subtitle="请说明你是从「校园生活志」看到的，礼貌沟通更容易成功。"
       confirm-text="知道了" eyebrow="CONTACT · 联系方式"
       @update:open="contactOpen = $event" @confirm="contactOpen = false"
     >
       <div class="contact-box">
-        <p><span>发布者</span><b>{{ item.owner || '—' }}</b></p>
+        <p><span>发布者</span><b>{{ userStore.ownerLabel(item) || '—' }}</b></p>
         <p><span>物品 / 任务</span><b>{{ item.title }}</b></p>
         <p><span>地点</span><b>{{ item.place || '校园内' }}</b></p>
         <p v-if="item.claimContact" class="contact-hint"><span>认领联系方式</span><b>{{ item.claimContact }}</b></p>

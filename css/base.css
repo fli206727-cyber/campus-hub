@@ -70,6 +70,9 @@
 
 *, *::before, *::after { box-sizing: border-box; }
 
+/* hidden 属性一律不显示：避免被 .btn 等 display 规则覆盖（例如普通用户的「进入管理后台」入口） */
+[hidden] { display: none !important; }
+
 html {
   scroll-behavior: smooth;
   -webkit-text-size-adjust: 100%;

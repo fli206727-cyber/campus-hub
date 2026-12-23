@@ -29,6 +29,7 @@ const PERMISSIONS = [
   { key: 'feedback:submit', label: '提交反馈', roles: ['guest', 'user', 'admin', 'superadmin'] },
   { key: 'admin:moderate', label: '审核 / 下架 / 恢复任意内容', roles: ['admin', 'superadmin'] },
   { key: 'admin:user:manage', label: '查看用户、封禁 / 解封', roles: ['admin', 'superadmin'] },
+  { key: 'admin:roster:manage', label: '维护注册名单（学号 / 工号）', roles: ['admin', 'superadmin'] },
   { key: 'admin:feedback:manage', label: '处理反馈并回复', roles: ['admin', 'superadmin'] },
   { key: 'admin:stats:view', label: '查看运营统计', roles: ['admin', 'superadmin'] },
   { key: 'admin:logs:view', label: '查看操作审计日志', roles: ['admin', 'superadmin'] },

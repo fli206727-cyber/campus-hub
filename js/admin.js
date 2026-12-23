@@ -15,7 +15,9 @@
     perms: [],
     meta: null,
     view: 'overview',
-    users: { page: 1, limit: 10, q: '', role: '', status: '' },
+    users: { page: 1, limit: 10, q: '', role: '', identity: '', status: '' },
+    renames: { status: 'pending' },
+    roster: { q: '', kind: '', role: '', status: '' },
     items: { page: 1, limit: 10, type: '', status: '', q: '' },
     feedback: { status: '' },
     modal: { onOk: null }
@@ -24,6 +26,8 @@
   var VIEW_META = {
     overview: { title: '运营概览', eyebrow: 'OVERVIEW' },
     users: { title: '用户管理', eyebrow: 'USERS & ROLES' },
+    renames: { title: '改名审批', eyebrow: 'RENAME REQUESTS' },
+    roster: { title: '注册名单', eyebrow: 'REGISTER ROSTER' },
     items: { title: '内容审核', eyebrow: 'CONTENT REVIEW' },
     feedback: { title: '反馈处理', eyebrow: 'FEEDBACK' },
     logs: { title: '操作日志', eyebrow: 'AUDIT LOG' },
@@ -32,6 +36,8 @@
 
   var ROLE_LABELS = { user: '普通用户', admin: '管理员', superadmin: '超级管理员' };
   var TYPE_LABELS = { lost: '失物招领', errand: '跑腿任务', idle: '校园闲置' };
+  var ROSTER_KINDS = { student: '学生', staff: '校园员工', admin: '教职工 / 职能部门' };
+  var IDENTITY_BADGE = { student: ['user', '学生'], staff: ['admin', '校园员工'], admin: ['super', '教职工 / 职能部门'] };
   var FB_STATUSES = ['待处理', '处理中', '已回复', '已关闭'];
   var ACTION_LABELS = {
     'item.status': '修改内容状态',
@@ -40,7 +46,13 @@
     'user.role': '修改用户角色',
     'user.points': '调整用户积分',
     'user.delete': '删除用户',
-    'feedback.reply': '回复反馈'
+    'roster.add': '新增注册名单',
+    'roster.delete': '删除注册名单',
+    'roster.import': '批量导入名单',
+    'feedback.reply': '回复反馈',
+    'rename.request': '提交改名申请',
+    'rename.approve': '通过改名申请',
+    'rename.reject': '拒绝改名申请'
   };
 
   var toastTimer = null;
@@ -213,6 +225,8 @@
     el('admin-view').innerHTML = '<div class="admin-loading">正在加载…</div>';
     if (name === 'overview') loadOverview();
     else if (name === 'users') loadUsers();
+    else if (name === 'renames') loadRenames();
+    else if (name === 'roster') loadRoster();
     else if (name === 'items') loadItems();
     else if (name === 'feedback') loadFeedback();
     else if (name === 'logs') loadLogs();
@@ -282,11 +296,16 @@
         statCard('内容总数', s.items.total, '失物 ' + (s.items.byType.lost || 0) + ' · 跑腿 ' + (s.items.byType.errand || 0) + ' · 闲置 ' + (s.items.byType.idle || 0)) +
         statCard('待处理反馈', s.feedback.pending, '反馈总数 ' + s.feedback.total + ' 条') +
         statCard('积分流水', s.points.transactions, '发放 ' + s.points.income + ' · 消耗 ' + s.points.outcome) +
+        (s.roster ? statCard('注册名单', s.roster.total, '已注册 ' + s.roster.used + ' · 未注册 ' + s.roster.unused) : '') +
+        (s.renames ? statCard('待审核改名', s.renames.pending, '点击左侧「改名审批」处理') : '') +
         '</section>';
 
       var itemRows = (recent.items || []).map(function (it) {
+        var ownerCell = it.anonymous
+          ? '<span class="badge badge--warn">匿名发布</span><span class="cell-sub">实际：' + esc(it.owner || '—') + '</span>'
+          : esc(it.owner || '—');
         return '<tr><td><span class="cell-title">' + esc(it.title) + '</span><span class="cell-sub">' + esc(it.id) + ' · ' + TYPE_LABELS[it.type] + '</span></td>' +
-          '<td>' + esc(it.owner || '—') + '</td>' +
+          '<td>' + ownerCell + '</td>' +
           '<td>' + itemStatusBadge(it.status) + '</td>' +
           '<td>' + fmtDate(it.updatedAt) + '</td></tr>';
       }).join('');
@@ -321,6 +340,7 @@
     var url = '/api/admin/users?page=' + q.page + '&limit=' + q.limit;
     if (q.q) url += '&q=' + encodeURIComponent(q.q);
     if (q.role) url += '&role=' + encodeURIComponent(q.role);
+    if (q.identity) url += '&identity=' + encodeURIComponent(q.identity);
     if (q.status) url += '&status=' + encodeURIComponent(q.status);
 
     API.get(url).then(function (res) {
@@ -328,6 +348,7 @@
       var d = res.data;
       var canRole = can('admin:role:manage');
       var canDelete = can('admin:user:delete');
+      var rosterUnused = (d.roster && typeof d.roster.unused === 'number') ? d.roster.unused : 0;
 
       var rows = d.users.map(function (u) {
         var self = u.id === state.me.id;
@@ -341,6 +362,11 @@
           roleCell = roleBadge(u.role) + (self ? '<span class="cell-sub">当前登录</span>' : '');
         }
 
+        // 身份列：身份类别（学生 / 校园员工 / 教职工·职能部门）+ 具体身份（如 快递员、辅导员）
+        var ib = IDENTITY_BADGE[u.identity] || ['muted', u.identity || '—'];
+        var identityCell = '<span class="badge badge--' + ib[0] + '">' + esc(ib[1]) + '</span>' +
+          (u.identityLabel ? '<span class="cell-sub">' + esc(u.identityLabel) + '</span>' : '');
+
         var banBtn = '';
         if (!self && u.role !== 'superadmin') {
           banBtn = u.status === 'active'
@@ -353,6 +379,7 @@
 
         return '<tr>' +
           '<td><span class="cell-title">' + esc(u.username) + '</span><span class="cell-sub">' + esc(u.studentId) + '</span></td>' +
+          '<td>' + identityCell + '</td>' +
           '<td>' + roleCell + '</td>' +
           '<td>' + userStatusBadge(u.status) + '</td>' +
           '<td>' + esc(u.points) + '</td>' +
@@ -366,9 +393,20 @@
 
       el('admin-view').innerHTML =
         '<section class="admin-panel">' +
-          '<div class="panel-head"><div><h2>用户列表</h2><p>共 ' + d.total + ' 位用户 · 支持按姓名 / 学号搜索</p></div></div>' +
+          '<div class="panel-head"><div><h2>用户列表</h2><p>共 ' + d.total + ' 位用户 · 支持按姓名 / 学号工号搜索，按身份与角色筛选</p></div>' +
+            '<div class="panel-head-side">' +
+              '<p class="panel-note">' + (rosterUnused > 0 ? '注册名单另有 ' + rosterUnused + ' 个名额待注册' : '名单已全部注册') + '</p>' +
+              '<button type="button" class="abtn abtn--ghost abtn--sm" data-act="goto" data-view="roster">查看注册名单</button>' +
+            '</div>' +
+          '</div>' +
           '<form class="admin-toolbar" id="user-filter">' +
-            '<input name="q" placeholder="搜索姓名或学号" value="' + esc(q.q) + '">' +
+            '<input name="q" placeholder="搜索姓名或学号 / 工号" value="' + esc(q.q) + '">' +
+            '<select name="identity" aria-label="按身份筛选">' +
+              '<option value="">全部身份</option>' +
+              Object.keys(ROSTER_KINDS).map(function (k) {
+                return '<option value="' + k + '"' + (q.identity === k ? ' selected' : '') + '>' + ROSTER_KINDS[k] + '</option>';
+              }).join('') +
+            '</select>' +
             '<select name="role" aria-label="按角色筛选">' +
               '<option value="">全部角色</option>' +
               ['user', 'admin', 'superadmin'].map(function (r) {
@@ -383,9 +421,9 @@
             '<button type="submit" class="abtn abtn--primary abtn--sm">搜索</button>' +
             '<button type="button" class="abtn abtn--ghost abtn--sm" data-act="reset-users">重置</button>' +
           '</form>' +
-          '<div class="admin-table-wrap" style="margin-top:14px"><table class="admin-table">' +
-            '<thead><tr><th>用户</th><th>角色</th><th>状态</th><th>积分</th><th>发布</th><th>操作</th></tr></thead>' +
-            '<tbody>' + (rows || '<tr><td colspan="6">没有符合条件的用户</td></tr>') + '</tbody>' +
+          '<div class="admin-table-wrap" style="margin-top:14px"><table class="admin-table" style="min-width:880px">' +
+            '<thead><tr><th>用户</th><th>身份</th><th>角色</th><th>状态</th><th>积分</th><th>发布</th><th>操作</th></tr></thead>' +
+            '<tbody>' + (rows || '<tr><td colspan="7">没有符合条件的用户</td></tr>') + '</tbody>' +
           '</table></div>' +
           pager(d.total, q.page, q.limit) +
           (canRole
@@ -414,6 +452,337 @@
           loadUsers();
         });
       });
+  }
+
+  /* ===================================================================== */
+  /* 视图：改名审批                                                        */
+  /* ===================================================================== */
+
+  function renameStatusBadge(status, label) {
+    var cls = { pending: 'warn', approved: 'ok', rejected: 'muted' }[status] || 'muted';
+    return '<span class="badge badge--' + cls + '">' + esc(label || status || '—') + '</span>';
+  }
+
+  function loadRenames() {
+    var st = state.renames.status;
+    var url = '/api/admin/renames' + (st ? '?status=' + encodeURIComponent(st) : '');
+    API.get(url).then(function (res) {
+      if (!res.ok) return renderError(res);
+      var d = res.data;
+      var list = d.renames || [];
+      var pendingCount = typeof d.pending === 'number' ? d.pending : 0;
+
+      var tabs = [
+        ['pending', '待审核（' + pendingCount + '）'],
+        ['approved', '已通过'],
+        ['rejected', '已拒绝'],
+        ['', '全部']
+      ].map(function (t) {
+        return '<button type="button" class="abtn ' + (st === t[0] ? 'abtn--primary' : 'abtn--ghost') + ' abtn--sm" data-act="rename-status" data-status="' + esc(t[0]) + '">' + esc(t[1]) + '</button>';
+      }).join('');
+
+      var rows = list.map(function (r) {
+        var ib = IDENTITY_BADGE[r.identity] || ['muted', r.identity || '—'];
+        var applicantCell = '<span class="cell-title">' + esc(r.username || '—') + '</span>' +
+          '<span class="cell-sub">' + esc(r.studentId || '—') + '</span>' +
+          '<span class="badge badge--' + ib[0] + '">' + esc(ib[1]) + '</span>' +
+          (r.identityLabel && r.identityLabel !== ib[1] ? '<span class="cell-sub">' + esc(r.identityLabel) + '</span>' : '') +
+          (r.userStatus === 'banned' ? '<span class="cell-sub">账号已封禁</span>' : '');
+
+        var reviewCell = (r.reviewedByName || r.reviewedAt)
+          ? '<span class="cell-title">' + esc(r.reviewedByName || '—') + '</span>' +
+            '<span class="cell-sub">' + fmtDate(r.reviewedAt) + '</span>' +
+            (r.reviewNote ? '<span class="cell-sub">备注：' + esc(r.reviewNote) + '</span>' : '')
+          : '—';
+
+        var actCell = r.status === 'pending'
+          ? '<div class="cell-actions">' +
+              '<button type="button" class="abtn abtn--primary abtn--sm" data-act="rename-approve" data-id="' + esc(r.id) + '" data-name="' + esc(r.oldName) + '" data-new="' + esc(r.newName) + '">通过</button>' +
+              '<button type="button" class="abtn abtn--danger abtn--sm" data-act="rename-reject" data-id="' + esc(r.id) + '" data-name="' + esc(r.oldName) + '" data-new="' + esc(r.newName) + '">拒绝</button>' +
+            '</div>'
+          : '—';
+
+        return '<tr>' +
+          '<td>' + applicantCell + '</td>' +
+          '<td>' + esc(r.oldName || '—') + ' → <strong>' + esc(r.newName || '—') + '</strong></td>' +
+          '<td>' + esc(r.reason || '—') + '</td>' +
+          '<td>' + fmtDate(r.createdAt) + '</td>' +
+          '<td>' + renameStatusBadge(r.status, r.statusLabel) + '</td>' +
+          '<td>' + reviewCell + '</td>' +
+          '<td>' + actCell + '</td>' +
+          '</tr>';
+      }).join('');
+
+      el('admin-view').innerHTML =
+        '<section class="admin-panel">' +
+          '<div class="panel-head"><div><h2>改名审批</h2><p>共 ' + d.total + ' 条 · 用户提交改名申请后需管理员审核通过，才会同步更新账号姓名、已发布条目展示名与注册名单</p></div>' +
+            '<div class="admin-toolbar">' + tabs + '</div></div>' +
+          '<div class="admin-table-wrap"><table class="admin-table" style="min-width:1080px">' +
+            '<thead><tr><th>申请人</th><th>改名</th><th>理由</th><th>申请时间</th><th>状态</th><th>审核信息</th><th>操作</th></tr></thead>' +
+            '<tbody>' + (rows || '<tr><td colspan="7">没有符合条件的改名申请</td></tr>') + '</tbody>' +
+          '</table></div>' +
+          '<p class="panel-note" style="margin-top:10px">通过前会再次校验注册名单 / 用户重名，冲突时需拒绝并让申请人更换姓名；审核结果会以站内消息通知申请人并写入操作日志。</p>' +
+        '</section>';
+    });
+  }
+
+  function openRenameRejectModal(btn) {
+    var id = btn.getAttribute('data-id');
+    var oldName = btn.getAttribute('data-name');
+    var newName = btn.getAttribute('data-new');
+    openModal('拒绝改名申请',
+      '<p class="panel-note">申请人申请将姓名由「' + esc(oldName) + '」改为「' + esc(newName) + '」。拒绝后申请人可更换姓名重新提交。</p>' +
+      '<label>拒绝原因（可选，最多 200 字）<textarea name="note" maxlength="200" rows="3" placeholder="例如：新姓名与注册名单中的其他人员重名，请更换姓名后重新提交"></textarea></label>',
+      function (body) {
+        var ta = body.querySelector('textarea');
+        var note = ta ? ta.value.trim() : '';
+        return API.patch('/api/admin/renames/' + encodeURIComponent(id), { action: 'reject', note: note }).then(function (res) {
+          if (!res.ok) throw new Error(res.message || '操作失败');
+          toast('已拒绝该改名申请');
+          loadRenames();
+        });
+      });
+  }
+
+  /* ===================================================================== */
+  /* 视图：注册名单                                                        */
+  /* ===================================================================== */
+
+  function rosterKindBadge(kind) {
+    var map = { student: ['user', '学生'], staff: ['admin', '校园员工'], admin: ['super', '教职工 / 职能部门'] };
+    var m = map[kind] || ['muted', kind || '—'];
+    return '<span class="badge badge--' + m[0] + '">' + m[1] + '</span>';
+  }
+
+  /** 名单筛选条件 → 查询串（列表与 CSV 导出共用） */
+  function rosterFilterQuery(q) {
+    var params = [];
+    if (q.q) params.push('q=' + encodeURIComponent(q.q));
+    if (q.kind) params.push('kind=' + encodeURIComponent(q.kind));
+    if (q.role) params.push('role=' + encodeURIComponent(q.role));
+    if (q.status) params.push('status=' + encodeURIComponent(q.status));
+    return params.length ? '?' + params.join('&') : '';
+  }
+
+  function loadRoster() {
+    var q = state.roster;
+
+    API.get('/api/admin/roster' + rosterFilterQuery(q)).then(function (res) {
+      if (!res.ok) return renderError(res);
+      var d = res.data;
+      var s = d.stats || { total: 0, used: 0, unused: 0 };
+      var canManage = can('admin:roster:manage');
+
+      var rows = (d.roster || []).map(function (r) {
+        var statusCell = r.usedBy
+          ? '<span class="badge badge--ok">已注册</span><span class="cell-sub">' + fmtDate(r.usedAt) + '</span>'
+          : '<span class="badge badge--muted">未注册</span>';
+        var action = r.usedBy
+          ? '<span class="cell-sub">已绑定账号</span>'
+          : '<button type="button" class="abtn abtn--danger abtn--sm" data-act="delete-roster" data-id="' + esc(r.id) + '" data-name="' + esc(r.name) + '" data-code="' + esc(r.code) + '">删除</button>';
+        return '<tr>' +
+          '<td><span class="cell-title">' + esc(r.name) + '</span><span class="cell-sub">' + esc(r.dept || '—') + '</span></td>' +
+          '<td><span class="cell-id">' + esc(r.code) + '</span></td>' +
+          '<td>' + rosterKindBadge(r.kind) + '</td>' +
+          '<td>' + esc(r.title || '—') + '</td>' +
+          '<td>' + roleBadge(r.role) + '</td>' +
+          '<td>' + statusCell + '</td>' +
+          '<td><div class="cell-actions">' + action + '</div></td>' +
+          '</tr>';
+      }).join('');
+
+      el('admin-view').innerHTML =
+        '<section class="stat-grid">' +
+          statCard('名单总数', s.total, '预设名单 + 后台新增') +
+          statCard('已注册', s.used, '已完成注册并绑定账号') +
+          statCard('未注册', s.unused, '仍可作为注册凭证') +
+        '</section>' +
+        '<section class="admin-panel">' +
+          '<div class="panel-head"><div><h2>注册名单</h2><p>共 ' + d.total + ' 条 · 姓名与 11 位学号 / 工号同时匹配才可注册</p></div>' +
+            (canManage
+              ? '<div class="panel-head-side">' +
+                  '<button type="button" class="abtn abtn--primary abtn--sm" data-act="roster-add">＋ 新增名单</button>' +
+                  '<button type="button" class="abtn abtn--ghost abtn--sm" data-act="roster-import">批量导入</button>' +
+                  '<button type="button" class="abtn abtn--ghost abtn--sm" data-act="roster-export">导出 CSV</button>' +
+                '</div>'
+              : '') +
+          '</div>' +
+          '<form class="admin-toolbar" id="roster-filter">' +
+            '<input name="q" placeholder="搜索姓名 / 学号工号 / 院系部门" value="' + esc(q.q) + '">' +
+            '<select name="kind" aria-label="按身份类别筛选">' +
+              '<option value="">全部身份类别</option>' +
+              Object.keys(ROSTER_KINDS).map(function (k) {
+                return '<option value="' + k + '"' + (q.kind === k ? ' selected' : '') + '>' + ROSTER_KINDS[k] + '</option>';
+              }).join('') +
+            '</select>' +
+            '<select name="role" aria-label="按账号角色筛选">' +
+              '<option value="">全部账号角色</option>' +
+              ['user', 'admin', 'superadmin'].map(function (r) {
+                return '<option value="' + r + '"' + (q.role === r ? ' selected' : '') + '>' + ROLE_LABELS[r] + '</option>';
+              }).join('') +
+            '</select>' +
+            '<select name="status" aria-label="按注册状态筛选">' +
+              '<option value="">全部状态</option>' +
+              '<option value="unused"' + (q.status === 'unused' ? ' selected' : '') + '>未注册</option>' +
+              '<option value="used"' + (q.status === 'used' ? ' selected' : '') + '>已注册</option>' +
+            '</select>' +
+            '<button type="submit" class="abtn abtn--primary abtn--sm">筛选</button>' +
+            '<button type="button" class="abtn abtn--ghost abtn--sm" data-act="reset-roster">重置</button>' +
+          '</form>' +
+          '<div class="admin-table-wrap" style="margin-top:14px"><table class="admin-table" style="min-width:840px">' +
+            '<thead><tr><th>姓名 / 院系部门</th><th>学号 / 工号</th><th>身份类别</th><th>具体身份</th><th>注册角色</th><th>状态</th><th>操作</th></tr></thead>' +
+            '<tbody>' + (rows || '<tr><td colspan="7">没有符合条件的名单记录</td></tr>') + '</tbody>' +
+          '</table></div>' +
+          '<p class="panel-note" style="margin-top:10px">注册时必须「姓名 + 11 位学号 / 工号」同时命中名单。身份类别（学生 / 校园员工 / 教职工·职能部门）与账号角色（普通用户 / 管理员）分开设置：新增时可按类别给出默认角色，也可手动指定为管理员或普通用户；超级管理员仅由系统预设，不能通过名单新增。</p>' +
+        '</section>';
+    });
+  }
+
+  function openRosterModal() {
+    var canRole = can('admin:role:manage');
+    openModal('新增注册名单',
+      '<label>姓名<input name="name" maxlength="20" placeholder="2–20 个字符，需与证件一致"></label>' +
+      '<label>学号 / 工号<input name="code" inputmode="numeric" maxlength="11" placeholder="11 位数字"></label>' +
+      '<label>身份类别<select name="kind">' +
+        '<option value="student">学生</option>' +
+        '<option value="staff">校园员工（快递员 / 保洁员 / 保安等）</option>' +
+        '<option value="admin">教职工 / 职能部门（辅导员 / 学院教务 / 行政人员）</option>' +
+      '</select></label>' +
+      '<label>账号角色<select name="role"' + (canRole ? '' : ' disabled') + '>' +
+        '<option value="user">普通用户（用户）</option>' +
+        (canRole ? '<option value="admin">管理员</option>' : '') +
+      '</select></label>' +
+      (canRole ? '' : '<p class="panel-note">只有超级管理员可新增管理员名单，当前新增账号默认角色为普通用户。</p>') +
+      '<label>具体身份<input name="title" maxlength="20" placeholder="如 学生 / 快递员 / 辅导员，留空按类别自动填写"></label>' +
+      '<label>院系 / 部门<input name="dept" maxlength="30" placeholder="如 计算机学院 / 后勤保障部，可留空"></label>',
+      function (body) {
+        var name = body.querySelector('[name="name"]').value.trim();
+        var code = body.querySelector('[name="code"]').value.trim();
+        var kind = body.querySelector('[name="kind"]').value;
+        var role = canRole ? body.querySelector('[name="role"]').value : 'user';
+        var title = body.querySelector('[name="title"]').value.trim();
+        var dept = body.querySelector('[name="dept"]').value.trim();
+        if (name.length < 2 || name.length > 20) return fail('姓名长度需为 2–20 个字符');
+        if (!/^\d{11}$/.test(code)) return fail('学号 / 工号需为 11 位数字');
+        if (['user', 'admin'].indexOf(role) === -1) return fail('账号角色仅支持普通用户或管理员');
+        if (title.length > 20) return fail('具体身份不能超过 20 个字符');
+        if (dept.length > 30) return fail('院系 / 部门不能超过 30 个字符');
+        return API.post('/api/admin/roster', { name: name, code: code, kind: kind, role: role, title: title, dept: dept }).then(function (res) {
+          if (!res.ok) return fail(res.message || '新增失败');
+          toast('已加入注册名单：' + name + '（' + ROLE_LABELS[role] + '）');
+          loadRoster();
+        });
+      });
+    // 身份类别切换时给账号角色一个默认值：学生 / 校园员工 → 普通用户；教职工 / 职能部门 → 管理员（仅超管可选，仍可手动改）
+    var mbody = el('admin-modal-body');
+    var kindSel = mbody && mbody.querySelector('[name="kind"]');
+    var roleSel = mbody && mbody.querySelector('[name="role"]');
+    if (kindSel && roleSel) {
+      kindSel.addEventListener('change', function () {
+        roleSel.value = canRole && kindSel.value === 'admin' ? 'admin' : 'user';
+      });
+    }
+  }
+
+  /* ---------- 注册名单：批量导入 / CSV 导出 ---------- */
+
+  var KIND_ALIASES = {
+    '学生': 'student', 'student': 'student',
+    '校园员工': 'staff', '员工': 'staff', 'staff': 'staff',
+    '教职工': 'admin', '职能部门': 'admin', 'admin': 'admin',
+    '教职工 / 职能部门': 'admin', '教职工/职能部门': 'admin',
+    '职能部门 / 教职工': 'admin', '教职工·职能部门': 'admin'
+  };
+  var ROLE_ALIASES = {
+    '普通用户': 'user', '用户': 'user', 'user': 'user',
+    '管理员': 'admin', '管理': 'admin', 'admin': 'admin'
+  };
+
+  /** 批量导入文本解析：每行 2–6 列（逗号兼容中英文或 Tab）；返回 { rows, badLine } */
+  function parseRosterRows(raw) {
+    var lines = String(raw || '').split(/\r?\n/).map(function (s) { return s.trim(); }).filter(Boolean);
+    var rows = [];
+    var badLine = null;
+    for (var i = 0; i < lines.length; i += 1) {
+      var cols = lines[i].split(/\t|,|，/).map(function (s) { return s.trim(); });
+      if (cols.length < 2 || cols.length > 6) { badLine = i + 1; break; }
+      var kindRaw = cols[2] || '';
+      var roleRaw = cols[5] || '';
+      rows.push({
+        name: cols[0] || '',
+        code: cols[1] || '',
+        kind: kindRaw ? (KIND_ALIASES[kindRaw] || kindRaw) : '',
+        title: cols[3] || '',
+        dept: cols[4] || '',
+        role: roleRaw ? (ROLE_ALIASES[roleRaw] || roleRaw) : ''
+      });
+    }
+    return { rows: rows, badLine: badLine };
+  }
+
+  function openRosterImportModal() {
+    openModal('批量导入注册名单',
+      '<p class="panel-note">每行一条，列之间用逗号（中英文均可）或 Tab 分隔：姓名,学号/工号,身份类别,具体身份,院系部门,账号角色；后 4 列可省略。</p>' +
+      '<label>名单数据<textarea name="rows" rows="10" placeholder="每行：姓名,学号/工号,身份类别,具体身份,院系部门,账号角色（如：周予安,20260000002,学生,学生,计算机学院,普通用户）"></textarea></label>' +
+      '<p class="panel-note">身份类别：学生 / 校园员工 / 教职工（职能部门）；账号角色：普通用户 / 管理员（留空按身份类别默认）。单次最多 500 行，不合法的行会被跳过并在结果中列出。</p>',
+      function (body) {
+        var parsed = parseRosterRows(body.querySelector('[name="rows"]').value);
+        if (parsed.badLine) return fail('第 ' + parsed.badLine + ' 行格式不正确：每行需 2–6 列（姓名,学号/工号,身份类别,具体身份,院系部门,账号角色）');
+        if (!parsed.rows.length) return fail('请至少填写一行名单数据');
+        if (parsed.rows.length > 500) return fail('单次最多导入 500 行，请分批提交');
+        return API.post('/api/admin/roster/import', { rows: parsed.rows }).then(function (res) {
+          if (!res.ok) return fail(res.message || '导入失败');
+          var d = res.data || {};
+          var skipped = d.skipped || [];
+          var created = d.created || 0;
+          toast('导入完成：成功 ' + created + ' 条' + (skipped.length ? '，跳过 ' + skipped.length + ' 条' : ''));
+          loadRoster();
+          if (skipped.length) {
+            var html = '<p class="panel-note">成功导入 ' + created + ' 条，跳过 ' + skipped.length + ' 条' +
+              (skipped.length > 50 ? '（仅列出前 50 条）' : '') + '：</p>' +
+              '<ul class="import-skipped">' + skipped.slice(0, 50).map(function (s) {
+                return '<li>第 ' + esc(s.index) + ' 行 ' + esc(s.name || '（无姓名）') + ' ' + esc(s.code || '（无编码）') + '：' + esc(s.reason) + '</li>';
+              }).join('') + '</ul>';
+            // 等当前弹窗关闭后再弹出结果明细
+            global.setTimeout(function () { openModal('批量导入结果', html); }, 0);
+          }
+        });
+      });
+  }
+
+  function csvCell(v) {
+    var s = String(v === null || v === undefined ? '' : v);
+    return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+  }
+
+  /** 按当前筛选条件导出注册名单 CSV（UTF-8 BOM，Excel 直接打开不乱码） */
+  function exportRosterCsv() {
+    API.get('/api/admin/roster' + rosterFilterQuery(state.roster)).then(function (res) {
+      if (!res.ok) { toast(res.message || '导出失败', true); return; }
+      var list = (res.data && res.data.roster) || [];
+      var header = ['姓名', '学号/工号', '身份类别', '具体身份', '院系部门', '账号角色', '注册状态', '注册时间'];
+      var lines = [header.map(csvCell).join(',')];
+      list.forEach(function (r) {
+        lines.push([
+          r.name, r.code, r.kindLabel || r.kind, r.title || '', r.dept || '',
+          ROLE_LABELS[r.role] || r.role, r.usedBy ? '已注册' : '未注册',
+          r.usedBy ? fmtDate(r.usedAt) : ''
+        ].map(csvCell).join(','));
+      });
+      var csv = '\ufeff' + lines.join('\r\n');
+      var blob = new global.Blob([csv], { type: 'text/csv;charset=utf-8' });
+      var url = global.URL.createObjectURL(blob);
+      var d = new Date();
+      var stamp = d.getFullYear() + ('0' + (d.getMonth() + 1)).slice(-2) + ('0' + d.getDate()).slice(-2);
+      var a = doc.createElement('a');
+      a.href = url;
+      a.download = '注册名单-' + stamp + '.csv';
+      doc.body.appendChild(a);
+      a.click();
+      doc.body.removeChild(a);
+      global.setTimeout(function () { global.URL.revokeObjectURL(url); }, 1500);
+      toast('已导出 ' + list.length + ' 条注册名单');
+    });
   }
 
   /* ===================================================================== */
@@ -450,12 +819,18 @@
         var opts = (statuses[it.type] || []).map(function (s) {
           return '<option value="' + esc(s) + '"' + (it.status === s ? ' selected' : '') + '>' + esc(s) + '</option>';
         }).join('');
+        // 匿名发布：前台只见「匿名同学」，后台始终展示真实发布者、学号 / 工号与身份，便于审核追责
+        var ownerCell = it.anonymous
+          ? '<span class="badge badge--warn">匿名发布</span>' +
+            '<span class="cell-sub">实际：' + esc(it.owner || '—') + '</span>' +
+            '<span class="cell-sub">' + esc(it.ownerStudentId || '—') + (it.ownerIdentityLabel ? ' · ' + esc(it.ownerIdentityLabel) : '') + '</span>'
+          : esc(it.owner || '—');
         return '<tr>' +
           '<td><span class="cell-id">' + esc(it.id) + '</span></td>' +
           '<td><a class="cell-title" href="detail.html?type=' + esc(it.type) + '&id=' + encodeURIComponent(it.id) + '" target="_blank" rel="noopener">' + esc(it.title) + '</a>' +
             '<span class="cell-sub">' + esc(it.category || '') + ' · ' + esc(it.place || '校园内') + '</span></td>' +
           '<td>' + esc(TYPE_LABELS[it.type] || it.type) + '</td>' +
-          '<td>' + esc(it.owner || '—') + '</td>' +
+          '<td>' + ownerCell + '</td>' +
           '<td>' + itemStatusBadge(it.status) + '</td>' +
           '<td><div class="cell-actions">' +
             '<select class="admin-inline-select" data-item-status="' + esc(it.id) + '" aria-label="修改状态">' + opts + '</select>' +
@@ -480,11 +855,11 @@
             '<button type="button" class="abtn abtn--ghost abtn--sm" data-act="reset-items">重置</button>' +
           '</form>' +
           '<div class="admin-table-wrap"><table class="admin-table">' +
-            '<thead><tr><th>编号</th><th>标题</th><th>类型</th><th>发布者</th><th>状态</th><th>操作</th></tr></thead>' +
+            '<thead><tr><th>编号</th><th>标题</th><th>类型</th><th>发布者（含真实身份）</th><th>状态</th><th>操作</th></tr></thead>' +
             '<tbody>' + (rows || '<tr><td colspan="6">没有符合条件的内容</td></tr>') + '</tbody>' +
           '</table></div>' +
           pager(d.total, q.page, q.limit) +
-          '<p class="panel-note" style="margin-top:10px">后台直接改状态只做审核用途（例如下架违规内容），不会触发积分结算；积分结算请由发布者在详情页完成。</p>' +
+          '<p class="panel-note" style="margin-top:10px">后台直接改状态只做审核用途（例如下架违规内容），不会触发积分结算；积分结算请由发布者在详情页完成。匿名发布的内容仅管理后台可见真实发布者与学号 / 工号，前台只显示「匿名同学」。</p>' +
         '</section>';
     });
   }
@@ -584,7 +959,7 @@
 
       var cards =
         '<div class="role-card"><h3>' + roleBadge('user') + '</h3><p>浏览、搜索；发布失物 / 跑腿 / 闲置；认领、接单、购买、收藏；查看积分流水；提交反馈。</p></div>' +
-        '<div class="role-card"><h3>' + roleBadge('admin') + '</h3><p>包含普通用户全部能力，另可：审核并下架 / 恢复任意内容、封禁或解封普通用户、调整积分、处理反馈、查看运营统计与操作日志。</p></div>' +
+        '<div class="role-card"><h3>' + roleBadge('admin') + '</h3><p>包含普通用户全部能力，另可：审核并下架 / 恢复任意内容、封禁或解封普通用户、调整积分、处理反馈、维护注册名单（学号 / 工号）、查看运营统计与操作日志。</p></div>' +
         '<div class="role-card"><h3>' + roleBadge('superadmin') + '</h3><p>包含管理员全部能力，另可：任命 / 撤销管理员、修改用户角色、删除用户。不能修改自己的角色、封禁或删除超级管理员。</p></div>';
 
       var rows = perm.map(function (p) {
@@ -629,7 +1004,7 @@
     }
 
     if (act === 'reset-users') {
-      state.users = { page: 1, limit: 10, q: '', role: '', status: '' };
+      state.users = { page: 1, limit: 10, q: '', role: '', identity: '', status: '' };
       loadUsers();
       return;
     }
@@ -637,6 +1012,29 @@
     if (act === 'reset-items') {
       state.items = { page: 1, limit: 10, type: '', status: '', q: '' };
       loadItems();
+      return;
+    }
+
+    if (act === 'roster-add') { openRosterModal(); return; }
+
+    if (act === 'roster-import') { openRosterImportModal(); return; }
+
+    if (act === 'roster-export') { exportRosterCsv(); return; }
+
+    if (act === 'reset-roster') {
+      state.roster = { q: '', kind: '', role: '', status: '' };
+      loadRoster();
+      return;
+    }
+
+    if (act === 'delete-roster') {
+      var rname = t.getAttribute('data-name');
+      var rcode = t.getAttribute('data-code');
+      if (!global.confirm('确认从注册名单中删除「' + rname + '（' + rcode + '）」？删除后该姓名与学号 / 工号将无法注册。')) return;
+      API.del('/api/admin/roster/' + encodeURIComponent(t.getAttribute('data-id'))).then(function (res) {
+        toast(res.ok ? '已从注册名单移除' : (res.message || '删除失败'), !res.ok);
+        if (res.ok) loadRoster();
+      });
       return;
     }
 
@@ -682,6 +1080,26 @@
       });
       return;
     }
+
+    if (act === 'rename-status') {
+      state.renames.status = t.getAttribute('data-status') || '';
+      loadRenames();
+      return;
+    }
+
+    if (act === 'rename-approve') {
+      var rid = t.getAttribute('data-id');
+      var oldName = t.getAttribute('data-name');
+      var newName = t.getAttribute('data-new');
+      if (!global.confirm('确认通过「' + oldName + '」的改名申请？通过后姓名将更新为「' + newName + '」，并同步已发布内容与注册名单。')) return;
+      API.patch('/api/admin/renames/' + encodeURIComponent(rid), { action: 'approve' }).then(function (res) {
+        toast(res.ok ? '已通过改名申请，用户姓名已更新' : (res.message || '操作失败'), !res.ok);
+        if (res.ok) loadRenames();
+      });
+      return;
+    }
+
+    if (act === 'rename-reject') { openRenameRejectModal(t); return; }
 
     if (act === 'fb-status') {
       state.feedback.status = t.getAttribute('data-status') || '';
@@ -732,6 +1150,7 @@
     if (form.id === 'user-filter') {
       e.preventDefault();
       state.users.q = form.elements.q.value.trim();
+      state.users.identity = form.elements.identity.value;
       state.users.role = form.elements.role.value;
       state.users.status = form.elements.status.value;
       state.users.page = 1;
@@ -744,6 +1163,15 @@
       state.items.status = form.elements.status.value;
       state.items.page = 1;
       loadItems();
+      return;
+    }
+    if (form.id === 'roster-filter') {
+      e.preventDefault();
+      state.roster.q = form.elements.q.value.trim();
+      state.roster.kind = form.elements.kind.value;
+      state.roster.role = form.elements.role.value;
+      state.roster.status = form.elements.status.value;
+      loadRoster();
     }
   }
 

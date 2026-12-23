@@ -1,6 +1,8 @@
 /**
  * data.js — 种子数据层
  * 三个模块各 15 条（3 个分类 × 每类 5 条），合计 45 条。
+ * 另含预设注册名单 CampusData.roster（姓名 + 11 位学号 / 工号 + 身份类别 + 注册角色）：
+ * 注册与登录都必须命中名单，后端 seed.js 读取同一份名单初始化 SQLite roster 表。
  * 所有字段在首次运行时写入 localStorage，之后以 localStorage 为准。
  * 地点已按本校真实场景本地化：专科/本科快递站、C/B/D 栋宿舍、一教~十教、一饭二饭、商业街、乐活小镇等。
  * 暴露单个全局：window.CampusData
@@ -153,6 +155,36 @@
     { id: 'I15', title: '跑步鞋 42 码（穿了两次）', desc: '体育课买的跑鞋，尺码不合适。鞋底几乎无磨损，鞋盒还在。适合 42 码的同学。', category: '生活好物', price: 120, image: IMG.shoes, tags: ['42码', '近全新'], status: '在售', owner: '许清越', place: '操场看台', deduct: 0.5, credit: 4.5 }
   ];
 
+  /**
+   * 预设注册名单（roster）：注册 / 登录的唯一准入依据
+   * 规则：姓名 + 11 位学号 / 工号必须与本名单中的一条记录精确匹配，才能完成注册；
+   *       kind 区分身份类别（student 学生 / staff 校园员工 / admin 教职工·职能部门），
+   *       title 为具体身份（学生 / 快递员 / 保洁员 / 保安 / 辅导员 / 学院教务 / 系统管理员 / 超级管理员），
+   *       role 为注册成功后获得的角色（默认学生与员工 → user，教职工 / 职能部门 → admin，李婕 → superadmin；
+   *       后台新增名单时可在 user / admin 之间单独指定）。
+   * 后端 backend/src/seed.js 通过 vm 读取本文件，把同一份名单写入 SQLite 的 roster 表（单一事实来源）。
+   */
+  var roster = [
+    // 学生（kind: student → role: user）
+    { name: '林知夏', code: '52242101001', kind: 'student', title: '学生', dept: '计算机学院', role: 'user' },
+    { name: '周予安', code: '20260000002', kind: 'student', title: '学生', dept: '计算机学院', role: 'user' },
+    { name: '苏晚', code: '20260000003', kind: 'student', title: '学生', dept: '计算机学院', role: 'user' },
+    { name: '许知远', code: '20260000004', kind: 'student', title: '学生', dept: '计算机学院', role: 'user' },
+    { name: '陈屿', code: '20260000005', kind: 'student', title: '学生', dept: '计算机学院', role: 'user' },
+    { name: '沈星回', code: '20260000006', kind: 'student', title: '学生', dept: '计算机学院', role: 'user' },
+    // 校园员工：快递员 / 保洁员 / 保安使用工号（kind: staff → role: user）
+    { name: '王大力', code: '86000000001', kind: 'staff', title: '快递员', dept: '校园快递服务中心', role: 'user' },
+    { name: '王秀兰', code: '86000000002', kind: 'staff', title: '保洁员', dept: '后勤保障部', role: 'user' },
+    { name: '赵立军', code: '86000000003', kind: 'staff', title: '保安', dept: '保卫处', role: 'user' },
+    // 教职工 / 职能部门：使用专属工号（kind: admin → 默认 role: admin）
+    { name: '管理员', code: '90000000001', kind: 'admin', title: '系统管理员', dept: '信息中心', role: 'admin' },
+    { name: '张明', code: '91000000001', kind: 'admin', title: '辅导员', dept: '计算机学院', role: 'admin' },
+    { name: '李敏', code: '91000000002', kind: 'admin', title: '学院教务', dept: '计算机学院', role: 'admin' },
+    { name: '郑海', code: '91000000003', kind: 'admin', title: '后勤管理员', dept: '后勤保障部', role: 'admin' },
+    // 超级管理员
+    { name: '李婕', code: '20260000001', kind: 'admin', title: '超级管理员', dept: '学生工作处', role: 'superadmin' }
+  ];
+
   /** 统一定价规范（与后端 backend/src/lib/constants.js 的 PRICING 保持一致） */
   global.CampusData = {
     images: IMG,
@@ -168,6 +200,7 @@
       SIGNUP_BONUS: 70,
       PLATFORM_FEE_RATE: 0
     },
+    roster: roster,
     lost: lost,
     errands: errands,
     idle: idle,

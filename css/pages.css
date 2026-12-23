@@ -770,3 +770,43 @@
   opacity: .9;
   pointer-events: none;
 }
+
+/* ============================== 个人中心：消息通知 ============================== */
+.msg-list { display: grid; gap: 1rem; }
+.msg-card {
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 1.1rem 1.3rem;
+  background: var(--surface);
+}
+.msg-card.is-unread { border-color: var(--accent); background: var(--paper); }
+.msg-head { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; }
+.msg-head strong { display: inline-flex; align-items: center; gap: .5rem; font-size: .95rem; color: var(--heading); }
+.msg-head time { font-size: .72rem; color: var(--faint); white-space: nowrap; }
+.msg-card p { margin: .55rem 0 .9rem; font-size: .84rem; color: var(--muted); line-height: 1.8; }
+.msg-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--warn); flex: none; }
+.msg-read-btn { margin-top: .1rem; }
+.msg-read-tag { font-size: .72rem; color: var(--faint); }
+
+/* ============================== 个人中心：账号安全 ============================== */
+.profile-form { max-width: 460px; }
+.profile-form-head h3 { font-size: 1.15rem; color: var(--heading); margin-bottom: .35rem; }
+.profile-form-head p { font-size: .78rem; color: var(--muted); line-height: 1.8; margin-bottom: .4rem; }
+.profile-form .btn { justify-self: start; }
+
+/* 个人中心：改名申请记录 */
+.rename-card p { margin: .35rem 0 0; }
+.rename-card p:last-child { margin-bottom: 0; }
+.rename-status {
+  flex: none;
+  padding: .16rem .6rem;
+  border-radius: 999px;
+  font-size: .72rem;
+  letter-spacing: .02em;
+  border: 1px solid var(--line);
+  color: var(--muted);
+  background: var(--paper);
+}
+.rename-status.is-pending { color: var(--warn); border-color: var(--warn); }
+.rename-status.is-approved { color: var(--ok); border-color: var(--ok); }
+.rename-status.is-rejected { color: var(--danger, #b4453a); border-color: var(--danger, #b4453a); }

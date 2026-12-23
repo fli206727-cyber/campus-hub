@@ -21,14 +21,18 @@
     favorites: 'campusHub.favorites.v1',
     feedback: 'campusHub.feedback.v1',
     messages: 'campusHub.messages.v1',
+    renames: 'campusHub.renames.v1',
     theme: 'campusHub.theme.v1'
   };
 
   var DEFAULT_USER = {
     id: 'u-lijie',
     username: '李婕',
-    studentId: '20260001',
-    password: '20260001',
+    studentId: '20260000001',
+    password: '20260000001',
+    identity: 'admin',
+    identityLabel: '超级管理员',
+    role: 'superadmin',
     points: 1280,
     credit: 4.9,
     joined: '2024-09-01',
@@ -131,6 +135,31 @@
     if (read(KEYS.feedback, null) === null) write(KEYS.feedback, []);
     if (read(KEYS.messages, null) === null) write(KEYS.messages, []);
     if (read(KEYS.theme, null) === null) write(KEYS.theme, 'light');
+
+    // 自愈：旧版默认账号为 8 位学号，升级为 11 位并补齐身份字段（保留积分等其余数据）
+    var localUsers = read(KEYS.users, []);
+    if (Array.isArray(localUsers)) {
+      var migrated = false;
+      localUsers.forEach(function (u) {
+        if (u && u.id === DEFAULT_USER.id && u.studentId !== DEFAULT_USER.studentId) {
+          u.studentId = DEFAULT_USER.studentId;
+          u.password = DEFAULT_USER.password;
+          u.identity = DEFAULT_USER.identity;
+          u.identityLabel = DEFAULT_USER.identityLabel;
+          u.role = DEFAULT_USER.role;
+          migrated = true;
+        }
+      });
+      if (migrated) write(KEYS.users, localUsers);
+    }
+    var localSession = read(KEYS.session, null);
+    if (localSession && localSession.id === DEFAULT_USER.id && localSession.studentId !== DEFAULT_USER.studentId) {
+      localSession.studentId = DEFAULT_USER.studentId;
+      localSession.identity = DEFAULT_USER.identity;
+      localSession.identityLabel = DEFAULT_USER.identityLabel;
+      localSession.role = DEFAULT_USER.role;
+      write(KEYS.session, localSession);
+    }
 
     if (isOnline()) global.setTimeout(function () { syncFromServer(); }, 350);
   }
@@ -319,6 +348,7 @@
           write(KEYS.ledger, res.data.ledger || []);
           write(KEYS.favorites, (res.data.favorites || []).map(function (f) { return f.id; }));
           write(KEYS.messages, res.data.messages || []);
+          write(KEYS.renames, res.data.renameRequests || []);
         } else if (res.status === 401 || res.status === 403) {
           write(KEYS.session, null);
           api().setToken('');
@@ -349,16 +379,36 @@
     return users().filter(function (u) { return u.id === id; })[0] || null;
   }
 
+  /* ---------- 注册名单（姓名 + 11 位学号 / 工号，唯一准入依据） ---------- */
+  var ROSTER_MISS_MESSAGE = '姓名与学号 / 工号不匹配，未在注册名单中。请联系辅导员、所在学院或相关职能部门（管理员）核对后重试。';
+  var IDENTITY_MISMATCH_MESSAGE = '该账号的姓名与学号 / 工号不在注册名单中，请联系辅导员或管理员核对。';
+
+  function rosterList() {
+    var list = global.CampusData && global.CampusData.roster;
+    return Array.isArray(list) ? list : [];
+  }
+
+  /** 在预设名单中按「姓名 + 编码」精确配对，未命中返回 null */
+  function rosterEntry(name, code) {
+    var n = String(name || '').trim();
+    var c = String(code || '').trim();
+    return rosterList().filter(function (r) { return r.name === n && r.code === c; })[0] || null;
+  }
+
   function loginLocal(username, password) {
     var name = String(username || '').trim();
     var list = users();
     var matched = list.filter(function (u) {
       return (u.username === name || u.studentId === name) && u.password === String(password || '').trim();
     })[0];
-    if (!matched) return { ok: false, message: '姓名 / 学号或密码不正确，请重试' };
+    if (!matched) return { ok: false, message: '姓名 / 学号 / 工号或密码不正确，请重试' };
+    // 离线同样校验姓名 + 学号配对仍在名单中（默认账号李婕已在名单内）
+    if (rosterList().length && !rosterEntry(matched.username, matched.studentId)) {
+      return { ok: false, code: 'IDENTITY_MISMATCH', message: IDENTITY_MISMATCH_MESSAGE };
+    }
     var fresh = userById(matched.id) || matched;
     write(KEYS.session, fresh);
-    return { ok: true, user: fresh };
+    return { ok: true, user: fresh, role: fresh.role };
   }
 
   /** 登录：始终返回 Promise；在线走 /api/auth/login，离线走本地校验 */
@@ -383,21 +433,28 @@
   function registerLocal(payload) {
     var name = String(payload.username || '').trim();
     var sid = String(payload.studentId || '').trim();
-    if (!name || !sid) return { ok: false, message: '请填写姓名与学号' };
+    if (!name || !sid) return { ok: false, message: '请填写姓名与学号 / 工号' };
+    if (!/^\d{11}$/.test(sid)) return { ok: false, code: 'INVALID_STUDENT_ID', message: '学号 / 工号需为 11 位数字' };
     var list = users();
     if (list.some(function (u) { return u.username === name || u.studentId === sid; })) {
-      return { ok: false, message: '该姓名或学号已注册，请直接登录' };
+      return { ok: false, code: 'ALREADY_EXISTS', message: '该姓名或学号 / 工号已注册，请直接登录' };
     }
+    // 注册名单唯一准入：姓名 + 11 位编码必须命中预设名单中的一条记录
+    var entry = rosterEntry(name, sid);
+    if (!entry) return { ok: false, code: 'NOT_IN_ROSTER', message: ROSTER_MISS_MESSAGE };
     var bonus = (global.CampusData && global.CampusData.pricing && global.CampusData.pricing.SIGNUP_BONUS) || 70;
     var created = {
       id: uid('u'), username: name, studentId: sid, password: sid,
-      points: bonus, credit: 5.0, joined: new Date().toISOString().slice(0, 10), tasksDone: 0
+      role: entry.role || (entry.kind === 'admin' ? 'admin' : 'user'),
+      identity: entry.kind || 'student',
+      identityLabel: entry.title || '',
+      points: 0, credit: 5.0, joined: new Date().toISOString().slice(0, 10), tasksDone: 0
     };
     list.push(created);
     saveUsers(list);
     write(KEYS.session, created);
     addPoints(bonus, '新同学报到礼', 'bonus');
-    return { ok: true, user: created };
+    return { ok: true, user: currentUser() || created, role: created.role };
   }
 
   /** 注册：始终返回 Promise；在线走 /api/auth/register */
@@ -410,7 +467,7 @@
       }).then(function (res) {
         if (!res.ok) {
           if (res.status === 0) return registerLocal(payload);
-          return { ok: false, message: res.message || '注册失败' };
+          return { ok: false, code: res.code || '', message: res.message || '注册失败' };
         }
         api().setToken(res.data.token);
         write(KEYS.session, res.data.user);
@@ -423,6 +480,67 @@
     if (isOnline() && api().getToken()) api().post('/api/auth/logout');
     if (api()) api().setToken('');
     write(KEYS.session, null);
+  }
+
+  /** 修改密码：在线走 /api/users/me/password，离线校验本地密码后更新；返回 Promise<{ok, message}> */
+  function changePassword(oldPassword, newPassword) {
+    var oldPwd = String(oldPassword || '').trim();
+    var newPwd = String(newPassword || '').trim();
+    function changeLocal() {
+      var cur = currentUser();
+      if (!cur) return { ok: false, message: '请先登录' };
+      var all = users();
+      var target = all.filter(function (u) { return u.id === cur.id; })[0] || cur;
+      if (String(target.password || '') !== oldPwd) return { ok: false, message: '原密码不正确' };
+      target.password = newPwd;
+      saveUsers(all);
+      cur.password = newPwd;
+      write(KEYS.session, cur);
+      return { ok: true, message: '密码已修改' };
+    }
+    return ensureReady().then(function (online) {
+      if (!online) return changeLocal();
+      return api().post('/api/users/me/password', { oldPassword: oldPwd, newPassword: newPwd }).then(function (res) {
+        if (res.status === 0) return changeLocal();
+        if (!res.ok) return { ok: false, message: res.message || '修改失败，请稍后重试' };
+        return { ok: true, message: res.message || '密码已修改' };
+      });
+    });
+  }
+
+  /* ---------- 改名申请（提交后需管理员审核，通过前不生效） ---------- */
+  function renameRequests() { return read(KEYS.renames, []); }
+
+  function requestRename(newName, reason) {
+    var name = String(newName || '').trim();
+    var note = String(reason || '').trim();
+    return ensureReady().then(function (online) {
+      if (!online) {
+        return { ok: false, code: 'OFFLINE', message: '离线演示模式不支持提交改名申请，请连接后端后重试' };
+      }
+      return api().patch('/api/users/me', { username: name, reason: note }).then(function (res) {
+        if (res.status === 0) {
+          return { ok: false, code: 'NETWORK_ERROR', message: '无法连接后端服务，请稍后重试' };
+        }
+        if (!res.ok) return { ok: false, code: res.code || '', message: res.message || '提交失败，请稍后重试' };
+        var req = res.data && res.data.request;
+        if (req) {
+          var list = renameRequests().filter(function (r) { return r.id !== req.id; });
+          list.unshift(req);
+          write(KEYS.renames, list);
+        }
+        return { ok: true, request: req, message: res.message || '改名申请已提交，等待管理员审核' };
+      });
+    });
+  }
+
+  /** 匿名条目对访客隐藏真实发布者；发布者本人仍看到自己的姓名 */
+  function ownerLabel(item) {
+    if (!item) return '';
+    if (!item.anonymous) return item.owner;
+    var me = currentUser();
+    if (me && item.ownerId && String(me.id) === String(item.ownerId)) return item.owner;
+    return '匿名同学';
   }
 
   function isAdmin() {
@@ -560,6 +678,23 @@
   }
 
   function messages() { return read(KEYS.messages, []); }
+
+  /** 标记站内消息已读：本地缓存立即置已读；在线且有令牌时同步后端；返回 Promise<{ok}> */
+  function markMessageRead(id) {
+    var key = String(id);
+    var list = messages();
+    var changed = false;
+    list.forEach(function (m) {
+      if (String(m.id) === key && !m.read) { m.read = true; changed = true; }
+    });
+    if (changed) write(KEYS.messages, list);
+    if (isOnline() && api().getToken()) {
+      return api().post('/api/users/me/messages/' + encodeURIComponent(key) + '/read').then(function (res) {
+        return { ok: !!res.ok };
+      });
+    }
+    return Promise.resolve({ ok: true });
+  }
   function addMessage(payload) {
     var list = messages();
     var row = Object.assign({ id: uid('M'), date: new Date().toISOString() }, payload);
@@ -638,12 +773,13 @@
     updateItem: updateItem, addItem: addItem, publish: publish, action: action,
     applyServerItem: applyServerItem,
     currentUser: currentUser, login: login, register: register, logout: logout,
+    changePassword: changePassword, requestRename: requestRename, renameRequests: renameRequests, ownerLabel: ownerLabel,
     requireAuth: requireAuth, users: users, userById: userById,
-    isAdmin: isAdmin, roleLabel: roleLabel,
+    isAdmin: isAdmin, roleLabel: roleLabel, rosterList: rosterList, rosterEntry: rosterEntry,
     ledger: ledger, addPoints: addPoints, spendPoints: spendPoints, creditUser: creditUser,
     favorites: favorites, isFavorite: isFavorite, toggleFavorite: toggleFavorite, setFavorite: setFavorite,
     feedback: feedback, addFeedback: addFeedback, submitFeedback: submitFeedback,
-    messages: messages, addMessage: addMessage, leaveMessage: leaveMessage,
+    messages: messages, addMessage: addMessage, leaveMessage: leaveMessage, markMessageRead: markMessageRead,
     getTheme: getTheme, setTheme: setTheme,
     stats: stats, search: search, uid: uid,
     isOnline: isOnline, syncFromServer: syncFromServer

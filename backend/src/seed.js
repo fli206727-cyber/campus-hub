@@ -1,9 +1,10 @@
 'use strict';
 /**
  * seed.js — 初始化数据库
- * 1) 账号：李婕(superadmin) / 管理员(admin) / 林知夏(user)
+ * 1) 账号：李婕(superadmin) / 管理员(admin) / 林知夏(user)，学号 / 工号统一 11 位
  * 2) 内容：通过 vm 直接加载前端 js/data.js，保证与前端 45 条种子数据完全一致
- * 3) 积分流水：与前端 seedLedger 一致
+ * 3) 注册名单：同样读取 js/data.js 的 CampusData.roster（单一事实来源），种子账号对应行标记为已注册
+ * 4) 积分流水：与前端 seedLedger 一致
  * 用法：node src/seed.js            （表为空时才写入）
  *       node src/seed.js --reset    （清空业务表后重建，谨慎）
  */
@@ -15,16 +16,19 @@ const { db, initSchema, now, uid } = require('./db');
 
 const SEED_USERS = [
   {
-    id: 'u-lijie', username: '李婕', studentId: '20260001', password: '20260001',
-    role: 'superadmin', points: 1280, credit: 4.9, tasksDone: 12, joined: '2024-09-01'
+    id: 'u-lijie', username: '李婕', studentId: '20260000001', password: '20260000001',
+    role: 'superadmin', identity: 'admin', identityLabel: '超级管理员',
+    points: 1280, credit: 4.9, tasksDone: 12, joined: '2024-09-01'
   },
   {
-    id: 'u-admin', username: '管理员', studentId: '9000000001', password: 'admin123456',
-    role: 'admin', points: 100, credit: 5.0, tasksDone: 0, joined: '2024-09-01'
+    id: 'u-admin', username: '管理员', studentId: '90000000001', password: 'admin123456',
+    role: 'admin', identity: 'admin', identityLabel: '系统管理员',
+    points: 100, credit: 5.0, tasksDone: 0, joined: '2024-09-01'
   },
   {
-    id: 'u-linzhixia', username: '林知夏', studentId: '5224210101', password: '5224210101',
-    role: 'user', points: 360, credit: 4.7, tasksDone: 3, joined: '2024-09-01'
+    id: 'u-linzhixia', username: '林知夏', studentId: '52242101001', password: '52242101001',
+    role: 'user', identity: 'student', identityLabel: '学生',
+    points: 360, credit: 4.7, tasksDone: 3, joined: '2024-09-01'
   }
 ];
 
@@ -44,18 +48,47 @@ function seedUsers() {
   const count = db.prepare('SELECT COUNT(*) AS n FROM users').get().n;
   if (count > 0) return 0;
   const insert = db.prepare(`
-    INSERT INTO users (id, username, student_id, password_hash, role, status, points, credit, tasks_done, joined, created_at)
-    VALUES (?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?)
+    INSERT INTO users (id, username, student_id, password_hash, role, identity, identity_label, status, points, credit, tasks_done, joined, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?)
   `);
   const ts = now();
   SEED_USERS.forEach((u) => {
     insert.run(
       u.id, u.username, u.studentId,
       bcrypt.hashSync(u.password, 10),
-      u.role, u.points, u.credit, u.tasksDone, u.joined, ts
+      u.role, u.identity || 'student', u.identityLabel || '',
+      u.points, u.credit, u.tasksDone, u.joined, ts
     );
   });
   return SEED_USERS.length;
+}
+
+/**
+ * 注册名单：数据来自前端 js/data.js 的 CampusData.roster（单一事实来源）
+ * 表为空时写入；三个种子账号对应的名单行标记为已注册（used_by / used_at）
+ */
+function seedRoster(data) {
+  const count = db.prepare('SELECT COUNT(*) AS n FROM roster').get().n;
+  if (count > 0) return 0;
+  const list = (data && data.roster) || [];
+  if (!list.length) return 0;
+  const insert = db.prepare(`
+    INSERT INTO roster (id, name, code, kind, title, dept, role, used_by, used_at, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  const ts = now();
+  let n = 0;
+  list.forEach((r) => {
+    const owner = SEED_USERS.filter((u) => u.username === r.name && u.studentId === r.code)[0] || null;
+    insert.run(
+      uid('R'), r.name, r.code, r.kind || 'student',
+      r.title || '', r.dept || '',
+      r.role || (r.kind === 'admin' ? 'admin' : 'user'),
+      owner ? owner.id : null, owner ? ts : null, ts
+    );
+    n += 1;
+  });
+  return n;
 }
 
 function seedItems(data) {
@@ -143,7 +176,7 @@ function seedFeedback() {
 }
 
 function clearBusinessTables() {
-  ['items', 'ledger', 'favorites', 'feedback', 'messages', 'audit_logs', 'users'].forEach((t) => {
+  ['items', 'ledger', 'favorites', 'feedback', 'messages', 'audit_logs', 'roster', 'rename_requests', 'users'].forEach((t) => {
     db.exec('DELETE FROM ' + t);
   });
 }
@@ -154,10 +187,11 @@ function seedAll(options) {
   if (opts.reset) clearBusinessTables();
   const data = loadFrontendData();
   const users = seedUsers();
+  const roster = seedRoster(data);
   const items = seedItems(data);
   const ledger = seedLedger();
   const feedback = seedFeedback();
-  return { users, items, ledger, feedback, dbFile: db ? require('./db').DB_FILE : '' };
+  return { users, roster, items, ledger, feedback, dbFile: db ? require('./db').DB_FILE : '' };
 }
 
 if (require.main === module) {
@@ -167,7 +201,7 @@ if (require.main === module) {
   if (result.items === 0 && result.users === 0) {
     console.log('[seed] 数据表已有数据，跳过（如需重建请加 --reset）');
   } else {
-    console.log('[seed] 默认账号：李婕/20260001（超级管理员）、管理员/admin123456（管理员）、林知夏/5224210101（普通用户）');
+    console.log('[seed] 默认账号：李婕/20260000001（超级管理员）、管理员/admin123456（工号 90000000001，管理员）、林知夏/52242101001（普通用户）');
   }
 }
 
