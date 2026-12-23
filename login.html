@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="登录或注册校园生活志，使用你的姓名与学号。默认体验账号：李婕 / 20260001。">
+  <title>登录与注册 · 校园生活志</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="css/base.css">
+  <link rel="stylesheet" href="css/layout.css">
+  <link rel="stylesheet" href="css/pages.css">
+  <script>try{document.documentElement.dataset.theme=JSON.parse(localStorage.getItem('campusHub.theme.v1'))==='dark'?'dark':'light'}catch(e){}</script>
+</head>
+<body data-page="login">
+  <header id="site-header"></header>
+
+  <main class="auth-page container">
+    <section class="auth-aside">
+      <span class="eyebrow auth-aside-eyebrow">WELCOME BACK / 欢迎回来</span>
+      <h1 class="auth-intro">许久不见，<br><em>校园依旧。</em></h1>
+      <p class="auth-lead">登录后，你可以发布寻物启事、认领别人的东西、接下一桩差事，或把闲置放进收藏夹。积分会跟着你，在三个栏目之间流转。</p>
+      <blockquote class="auth-quote">“每一次归来，都是一次新的开始。”</blockquote>
+      <div class="auth-demo">
+        <span class="auth-demo-label">默认体验账号 / DEMO ACCOUNT</span>
+        <b class="auth-demo-name">李婕</b>
+        <span class="auth-demo-tip">密码即学号：20260001</span>
+      </div>
+    </section>
+
+    <section class="auth-panel">
+      <div class="auth-tabs" role="tablist" aria-label="登录或注册">
+        <button type="button" data-auth-tab="login" role="tab" aria-selected="true" class="is-active">登录</button>
+        <button type="button" data-auth-tab="register" role="tab" aria-selected="false">注册</button>
+      </div>
+
+      <form id="form-login" class="auth-form" novalidate>
+        <label class="field"><span>姓名或学号</span><input name="username" placeholder="例如：李婕" autocomplete="username" maxlength="20"></label>
+        <label class="field"><span>密码（学号）</span><input name="password" type="password" placeholder="请输入学号" autocomplete="current-password" maxlength="20"></label>
+        <p class="form-error" aria-live="polite"></p>
+        <button type="submit" class="btn btn--primary btn--full">进入校园生活志 →</button>
+        <p class="auth-form-note">还没有账号？点上方「注册」，用姓名与学号即可开通，附赠 200 积分。</p>
+      </form>
+
+      <form id="form-register" class="auth-form" novalidate hidden>
+        <label class="field"><span>姓名</span><input name="username" placeholder="例如：李婕" maxlength="20"></label>
+        <label class="field"><span>学号（即密码）</span><input name="studentId" inputmode="numeric" placeholder="6–12 位数字" maxlength="12"></label>
+        <label class="field"><span>再次输入学号</span><input name="confirmId" inputmode="numeric" placeholder="再填一次，确保无误" maxlength="12"></label>
+        <p class="form-error" aria-live="polite"></p>
+        <button type="submit" class="btn btn--primary btn--full">注册并领取 200 积分 →</button>
+        <p class="auth-form-note">本站为前端演示版，账号信息仅保存在你自己的浏览器里。</p>
+      </form>
+    </section>
+  </main>
+
+  <footer id="site-footer"></footer>
+  <div id="toast-root" class="toast-root" role="status" aria-live="polite"></div>
+
+  <script src="js/data.js"></script>
+  <script src="js/store.js"></script>
+  <script src="js/ui.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

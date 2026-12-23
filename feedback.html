@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="意见反馈 —— 告诉我们校园生活志还能怎样更好。">
+  <title>意见反馈 · 校园生活志</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="css/base.css">
+  <link rel="stylesheet" href="css/layout.css">
+  <link rel="stylesheet" href="css/pages.css">
+  <script>try{document.documentElement.dataset.theme=JSON.parse(localStorage.getItem('campusHub.theme.v1'))==='dark'?'dark':'light'}catch(e){}</script>
+</head>
+<body data-page="feedback">
+  <header id="site-header"></header>
+
+  <main class="feedback-page container">
+    <section class="feedback-side">
+      <span class="eyebrow">LETTERS / 写给编辑部</span>
+      <h1>你的一句话，<br><em>会被认真读</em></h1>
+      <p>发现了一张裂开的图片？想增加一个栏目？或者只是想说一句「今天用它找回了饭卡」——都请写下来。你的建议会帮我们把这里做得更好。</p>
+      <div class="media" aria-hidden="true">
+        <img src="https://images.unsplash.com/photo-1456513080510-7bf3a84b82f8?w=800&q=80" alt="书桌上的信件与书本" loading="lazy">
+        <span class="media-note">LETTERS TO CAMPUS</span>
+      </div>
+    </section>
+
+    <section class="feedback-form-wrap">
+      <span class="eyebrow">FEEDBACK FORM / 反馈表</span>
+      <h2 class="feedback-form-title">留下你的想法</h2>
+      <form id="form-feedback" class="feedback-form" novalidate>
+        <label class="field"><span>你的姓名</span><input name="name" placeholder="怎么称呼你？" maxlength="20"></label>
+        <label class="field"><span>联系方式</span><input name="contact" placeholder="手机号或邮箱，方便我们回访" maxlength="60"></label>
+        <label class="field"><span>反馈类型</span>
+          <select name="type">
+            <option value="">请选择一项</option>
+            <option value="功能建议">功能建议</option>
+            <option value="问题反馈">问题反馈</option>
+            <option value="内容补充">内容补充</option>
+            <option value="其他">其他</option>
+          </select>
+        </label>
+        <label class="field"><span>反馈内容</span><textarea name="content" rows="6" placeholder="请尽量写具体一些，至少 10 个字。例如：希望闲置角能按宿舍区筛选。"></textarea></label>
+        <button type="submit" class="btn btn--primary">寄出这封信 →</button>
+        <p class="feedback-note">提交后仅保存在你自己的浏览器本地存储中，不会发送到任何服务器。</p>
+      </form>
+    </section>
+  </main>
+
+  <footer id="site-footer"></footer>
+  <div id="toast-root" class="toast-root" role="status" aria-live="polite"></div>
+
+  <script src="js/data.js"></script>
+  <script src="js/store.js"></script>
+  <script src="js/ui.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

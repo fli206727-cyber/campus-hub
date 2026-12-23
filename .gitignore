@@ -1,0 +1,18 @@
+# 依赖目录（不提交 node_modules）
+node_modules/
+
+# 运行时数据库（由 seed / 后端自动生成，不提交）
+backend/data/*.db
+backend/data/*.db-wal
+backend/data/*.db-shm
+backend/data/test-api.db*
+
+# 临时文件 / 系统文件 / 日志
+~$*
+*.log
+.DS_Store
+Thumbs.db
+
+# 本地材料（截图与文档按需保留在本地，不随代码仓库上传）
+screenshots/
+*.docx

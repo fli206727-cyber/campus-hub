@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="校园闲置 —— 教材、数码与生活好物，让旧物遇见新主人，支持积分抵扣。">
+  <title>校园闲置 · 校园生活志</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="css/base.css">
+  <link rel="stylesheet" href="css/layout.css">
+  <link rel="stylesheet" href="css/pages.css">
+  <script>try{document.documentElement.dataset.theme=JSON.parse(localStorage.getItem('campusHub.theme.v1'))==='dark'?'dark':'light'}catch(e){}</script>
+</head>
+<body data-page="idle">
+  <header id="site-header"></header>
+
+  <main class="container">
+    <section class="page-intro">
+      <div>
+        <span class="eyebrow">03 / IDLE CORNER</span>
+        <h1>旧物有主，<em>故事未完</em></h1>
+        <p>写满批注的教材、九成新的耳机、窗台上的龟背竹。给它们一个新去处，也给自己攒下一点可以继续流转的积分。</p>
+      </div>
+      <div class="page-intro-side">
+        <span class="count-note" id="result-count">共 — 条</span>
+        <button type="button" class="btn btn--primary" id="publish-idle">+ 上架旧物</button>
+      </div>
+    </section>
+
+    <section class="filter-bar" id="idle-filters" aria-label="筛选与排序">
+      <div class="filter-group">
+        <span class="filter-label">分类</span>
+        <div class="chip-set" id="filter-idle-category"></div>
+      </div>
+      <label class="filter-search">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21"/></svg>
+        <input id="idle-search" type="search" placeholder="搜索书名 / 物品 / 地点" aria-label="搜索闲置">
+      </label>
+      <button type="button" class="filter-toggle" id="fav-only" aria-pressed="false">♡ 只看收藏</button>
+      <label class="filter-group">
+        <span class="filter-label">价格</span>
+        <select class="filter-select" id="idle-sort" aria-label="价格排序">
+          <option value="default">默认顺序</option>
+          <option value="asc">价格从低到高</option>
+          <option value="desc">价格从高到低</option>
+        </select>
+      </label>
+    </section>
+
+    <section class="list-section" aria-label="闲置物品列表">
+      <div class="goods-grid" id="idle-list"></div>
+      <button type="button" class="btn btn--ghost load-more" id="load-more" hidden>再看一些</button>
+    </section>
+  </main>
+
+  <footer id="site-footer"></footer>
+  <div id="toast-root" class="toast-root" role="status" aria-live="polite"></div>
+
+  <script src="js/data.js"></script>
+  <script src="js/store.js"></script>
+  <script src="js/ui.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

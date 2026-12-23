@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="校园生活志 —— 失物招领、跑腿任务与校园闲置平台。找回遗落在校园的日常。">
+  <title>校园生活志 · 李婕的校园服务平台</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="css/base.css">
+  <link rel="stylesheet" href="css/layout.css">
+  <link rel="stylesheet" href="css/pages.css">
+  <script>try{document.documentElement.dataset.theme=JSON.parse(localStorage.getItem('campusHub.theme.v1'))==='dark'?'dark':'light'}catch(e){}</script>
+</head>
+<body data-page="home">
+  <header id="site-header"></header>
+
+  <main>
+    <!-- Hero -->
+    <section class="hero container" aria-labelledby="hero-title">
+      <div class="hero-copy">
+        <span class="eyebrow"><i aria-hidden="true"></i> CAMPUS LIFE · 校园生活志</span>
+        <h1 id="hero-title">遗落在校园的<br><em>日常，</em>等你找回</h1>
+        <p class="lead">一张卡、一杯咖啡、一本写满批注的旧书——丢在图书馆三楼自习室、操场看台、校道的角落。这里可以发布寻物启事、托同学跑腿、把闲置旧物传给下一位主人。</p>
+        <form id="global-search-form" class="hero-search" role="search">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21"/></svg>
+          <input id="global-search-input" type="search" placeholder="搜索一卡通、教材、取快递…" aria-label="跨模块搜索">
+          <button type="submit">搜一搜 →</button>
+        </form>
+        <div class="hero-links">
+          <a href="#modules">浏览三个栏目</a>
+          <a href="#dashboard">看看数据看板</a>
+          <a href="login.html">登录 / 注册</a>
+        </div>
+      </div>
+
+      <div class="hero-scene" aria-hidden="true">
+        <svg class="hero-scribble" viewBox="0 0 160 120"><path d="M4 96c24-7 33-31 47-53 11-18 26-21 34-8 8 13-6 28-22 25-13-2-17-17-6-24 12-8 28 2 32 16 5 16-4 35-22 44-18 10-38 7-55 0"/></svg>
+        <div class="hero-main">
+          <div class="media"><img src="https://images.unsplash.com/photo-1507842217343-583bb7270b66?w=900&q=80" alt="阳光下的图书馆书架" decoding="async"><span class="media-note">图书馆三楼自习室</span></div>
+        </div>
+        <div class="hero-sub">
+          <div class="media"><img src="https://images.unsplash.com/photo-1495474472287-4d71bcdd2085?w=500&q=80" alt="校园咖啡馆的一杯拿铁" loading="lazy"><span class="media-note">校园日常</span></div>
+        </div>
+        <div class="hero-stamp"><span>志</span><small>校园生活志</small></div>
+      </div>
+    </section>
+
+    <div class="ticker" aria-hidden="true">
+      <div class="ticker-row container">
+        <span>LOST &amp; FOUND</span><span>✳</span><span>ERRAND WALL</span><span>✳</span>
+        <span>IDLE CORNER</span><span>✳</span><span>图书馆三楼自习室</span><span>✳</span>
+        <span>操场看台</span><span>✳</span><span>本科快递站</span><span>✳</span>
+      </div>
+    </div>
+
+    <!-- 校园剪影 · 自动滚动照片墙 -->
+    <section class="gallery section container" aria-labelledby="gallery-title">
+      <div class="section-head">
+        <div><span class="eyebrow">GALLERY / 校园剪影</span><h2 id="gallery-title">校园里的<em>那些瞬间</em></h2></div>
+        <p>失物、跑腿、闲置——每一张照片背后，都是一件正在发生的小事。</p>
+      </div>
+      <div class="gallery-viewport"><div class="gallery-track" id="gallery-track"></div></div>
+    </section>
+
+    <!-- 三模块入口 -->
+    <section class="section container" id="modules" aria-labelledby="modules-title">
+      <div class="section-head">
+        <div><span class="eyebrow">CONTENTS / 目录</span><h2 id="modules-title">三件事，<em>一种校园日常</em></h2></div>
+        <p>从找回一件东西，到托人办一件小事，再到让旧物遇见新主人——积分在三者之间流转。</p>
+      </div>
+
+      <article class="module-feature reveal">
+        <div class="module-num">01<span>/ 03</span></div>
+        <div class="module-text">
+          <span class="eyebrow">LOST &amp; FOUND</span>
+          <h2>找回<br><em>遗落在校园的日常</em></h2>
+          <p>在图书馆三楼自习室捡到的一卡通，在操场看台捡到的水杯。写下细节，答对发布者的问题，让东西回到主人手里。</p>
+          <ul class="module-tags"><li>寻物启事</li><li>拾物招领</li><li>悬赏积分</li><li>特征问答</li></ul>
+          <a class="arrow-link" href="lost.html">走进失物招领 <span aria-hidden="true">→</span></a>
+        </div>
+        <div class="module-visual">
+          <div class="media"><img src="https://images.unsplash.com/photo-1575629599195-85f3cbdc5a3d?w=800&q=80" alt=" student card on desk" loading="lazy"><span class="media-note">NO.01 · LOST</span></div>
+        </div>
+      </article>
+
+      <article class="module-feature reveal">
+        <div class="module-num">02<span>/ 03</span></div>
+        <div class="module-text">
+          <span class="eyebrow">ERRAND WALL</span>
+          <h2>托付<br><em>一桩小小的事</em></h2>
+          <p>取快递、带杯热拿铁、帮忙还三本书。贴在任务墙上的小事，总有人愿意顺手接住。完成后，酬劳化作积分回到你的账户。</p>
+          <ul class="module-tags"><li>取快递</li><li>代买代购</li><li>代办服务</li><li>倒计时</li></ul>
+          <a class="arrow-link" href="errand.html">逛逛任务墙 <span aria-hidden="true">→</span></a>
+        </div>
+        <div class="module-visual">
+          <div class="media"><img src="https://images.unsplash.com/photo-1586528116311-ad8dd3c8310d?w=800&q=80" alt="纸箱与包裹" loading="lazy"><span class="media-note">NO.02 · ERRAND</span></div>
+        </div>
+      </article>
+
+      <article class="module-feature reveal">
+        <div class="module-num">03<span>/ 03</span></div>
+        <div class="module-text">
+          <span class="eyebrow">IDLE CORNER</span>
+          <h2>让旧物<br><em>遇见新主人</em></h2>
+          <p>写满笔记的教材、只穿过两次的跑鞋、窗台上舒展的龟背竹。它们不是被淘汰的东西，只是准备去往下一段青春。</p>
+          <ul class="module-tags"><li>教材书籍</li><li>数码电子</li><li>生活好物</li><li>积分抵扣</li></ul>
+          <a class="arrow-link" href="idle.html">走进闲置角 <span aria-hidden="true">→</span></a>
+        </div>
+        <div class="module-visual">
+          <div class="media"><img src="https://images.unsplash.com/photo-1512820790803-83ca734da794?w=800&q=80" alt="旧书与绿植" loading="lazy"><span class="media-note">NO.03 · IDLE</span></div>
+        </div>
+      </article>
+    </section>
+
+    <!-- 数据看板 -->
+    <section class="dashboard" id="dashboard" aria-labelledby="dash-title">
+      <div class="container">
+        <div class="dashboard-head">
+          <div><span class="eyebrow">FIELD NOTES / 数据手记</span><h2 id="dash-title">此刻的校园，<em>正在发生</em></h2></div>
+          <p class="dashboard-note">所有数字来自本机记录。每次认领、接单和抵扣都会更新在这里。</p>
+        </div>
+
+        <div class="stat-grid">
+          <div class="stat-cell"><b data-stat="lost">0</b><span>失物与招领</span><small id="sub-lost">待认领持续更新</small></div>
+          <div class="stat-cell"><b data-stat="errand">0</b><span>墙上的差事</span><small>有人正等你接住</small></div>
+          <div class="stat-cell"><b data-stat="idle">0</b><span>等待新主人的旧物</span><small>每一件都有故事</small></div>
+          <div class="stat-cell"><b data-stat="pointsFlow">0</b><span>累计积分流水</span><small id="sub-tx">在校园里循环</small></div>
+        </div>
+
+        <div class="dash-lower">
+          <div class="chart-box">
+            <header><h3>积分余额曲线 / POINTS FLOW</h3><span>近 6 笔流水</span></header>
+            <canvas id="flow-chart" aria-label="积分余额趋势图" role="img"></canvas>
+          </div>
+          <div class="bar-list" aria-label="各模块内容数量">
+            <div class="bar-item"><span>失物招领</span><div class="bar-track"><i class="bar-fill" data-bar="lost"></i></div><span data-stat="lost">0</span></div>
+            <div class="bar-item"><span>跑腿任务</span><div class="bar-track"><i class="bar-fill" data-bar="errand"></i></div><span data-stat="errand">0</span></div>
+            <div class="bar-item"><span>校园闲置</span><div class="bar-track"><i class="bar-fill" data-bar="idle"></i></div><span data-stat="idle">0</span></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 积分闭环 -->
+    <section class="section container section--tight" aria-labelledby="loop-title">
+      <div class="section-head">
+        <div><span class="eyebrow">THE LOOP / 积分闭环</span><h2 id="loop-title">一份好意，<em>在校园里循环</em></h2></div>
+        <p>发布悬赏、接单赚积分、用积分抵扣旧物——三个模块通过积分串成一条线。</p>
+      </div>
+      <div class="loop-flow">
+        <div class="loop-step"><b>01</b><h3>发布悬赏</h3><p>寻物启事附上积分悬赏，感谢那个替你细心保管的人。</p></div>
+        <div class="loop-step"><b>02</b><h3>接单赚取</h3><p>顺手取个快递、代买一杯咖啡，积分在奔走中累积。</p></div>
+        <div class="loop-step"><b>03</b><h3>闲置抵扣</h3><p>用积分为旧书与旧物付账，让循环在四季里继续。</p></div>
+      </div>
+      <p class="loop-quote">“一份积分，串起失物、跑腿和闲置。”</p>
+    </section>
+
+    <!-- 最新动态 -->
+    <section class="section container section--tight" aria-labelledby="latest-title">
+      <div class="section-head">
+        <div><span class="eyebrow">LATEST / 最新动态</span><h2 id="latest-title">刚刚，<em>校园里发生了这些</em></h2></div>
+        <a class="arrow-link" href="profile.html">查看我的记录 <span aria-hidden="true">→</span></a>
+      </div>
+      <div class="latest-list" id="latest-list"></div>
+    </section>
+
+    <!-- 搜索结果 -->
+    <section class="section container search-results" id="search-results" hidden aria-live="polite">
+      <div class="section-head"><div><span class="eyebrow">SEARCH RESULT / 搜索结果</span><h2>找到了这些</h2></div></div>
+      <div id="search-result-list"></div>
+    </section>
+  </main>
+
+  <footer id="site-footer"></footer>
+  <div id="toast-root" class="toast-root" role="status" aria-live="polite"></div>
+
+  <script src="js/data.js"></script>
+  <script src="js/store.js"></script>
+  <script src="js/ui.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
